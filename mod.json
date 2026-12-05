@@ -1,0 +1,31 @@
+{
+  "id": "insert-rack",
+  "name": "Insert Rack",
+  "version": "0.8.0",
+  "author": "Cubays",
+  "description": {
+    "en": "Selected track's insert chain in the Lower Zone, one card per plugin showing its Quick Controls or a searchable parameter list.",
+    "zh": "在下区显示所选轨道的插入效果链，每个插件一张卡片，显示快速控制或可搜索的参数列表。"
+  },
+  "cubase": ["16.0.5"],
+  "dll": "insert-rack.dll",
+  "skin": [],
+  "commands": [
+    { "id": "toggleWindow", "label": { "en": "Open / close window", "zh": "打开/关闭窗口" } }
+  ],
+  "settings": [
+    {
+      "key": "startFolded",
+      "type": "bool",
+      "label": {
+        "en": "Cards start folded",
+        "zh": "卡片默认折叠"
+      },
+      "hint": {
+        "en": "A card folds to a narrow strip (name, power, bypass, the editor button and the plug-in chooser stay on it, as far as its height allows) and unfolds with a click on its arrow or name. On: cards without a fold state of their own start folded; off: they start unfolded. A card you fold or unfold keeps its state across track switches, until the project changes.",
+        "zh": "卡片可以折叠成窄条（名称、电源、旁通、编辑器按钮和插件选择按钮在高度允许时仍可见），点它的箭头或名称再展开。开启：还没有折叠状态的卡片默认折叠；关闭：默认展开。你折叠或展开过的卡片，在切换轨道后保持当时的状态，直到工程改变为止。"
+      },
+      "default": true
+    }
+  ]
+}
