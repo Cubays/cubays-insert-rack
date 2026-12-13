@@ -13,6 +13,13 @@
 // Since 0.7.0 the cards sit in rows, one track per row (core 0.7.0 track API: trackList / trackInfo / trackWatch): a row has a
 // header (track name, track colour, close), the selected row follows Cubase's track selection and the others keep their track,
 // a "+ add row" button under the last row adds one; the window scrolls vertically, without the API there is one row as before.
+// Since 0.10.0 the drawer has the Inspector header's other buttons (core 0.11.0 trackQcHeader): Get Default QCs from Plug-in (only where the track has
+// factory Quick Controls), Read all | Write all as the Inspector's joined pair, in a column under Learn; the tooltips are Cubase's own strings.
+// Since 0.15.0 the drawer's first row is the Inspector header's Quick Controls power button (QCActive, one global value: every drawer and
+// the Inspector follow) next to Learn; without core trackQcHeader it is not there.
+// Since 0.13.0 each row of the window shows its track's modulators after the insert cards as Cubase's own Modulators panel (core 0.14.0
+// trackModPanel: toolbar, cards with their GUIs, add, menus, reorder, connections, learn, all Cubase's), pinned to the row's track, behind a
+// thin divider or under the inserts (0.9.0 to 0.12.0 drew modulator cards of their own; the Lower Zone has none of it: too little room).
 // Since 0.8.0 each row of the window has a drawer of its track's own 8 Quick Controls (the Inspector's; core 0.8.0 trackQc*) under its
 // cards, opened by the row header's QC button or its right-click menu (the Lower Zone has no drawer: too little room).
 // Since 0.7.2 a key command (mod.json `commands`) opens / closes the window, and a row is deleted with the header's x or its right-click menu.
@@ -44,7 +51,7 @@
 namespace {
 
 const CuHost* H = nullptr;
-constexpr const char* kVersion = "0.8.0";   // mod.json "version"
+constexpr const char* kVersion = "0.16.2";   // mod.json "version"
 
 // ---- layout constants (DIPs), from modulators.xml (one skin unit = 25 px) -------
 // Measured against Cubase 16.0.5's Modulators zone at 100 % scale. The canvas origin is the
@@ -83,7 +90,10 @@ constexpr float kWindowGlyph = 12;  // "open in window" arrow, font size (calibr
 // Rows (0.7.0): a header column on the left of each row, the rows stacked under the toolbar band, the add button under the last.
 constexpr float kHdrW = 108;        // a row's header: colour stripe, track name, row number, close
 constexpr float kHdrGap = 8;        // header to its first card
-constexpr float kRowsGap = 12;      // between two rows
+constexpr float kRowsGap = 6;       // between two rows' frames
+constexpr float kRowPad = 5;        // a row's frame (window): 1 px line + 4 gap; the header, the cards and the drawer stand this far inside it
+constexpr float kGroupPad = 4;      // the frame around an embedded insert's card and its GUI (0.14.0): 1 px line + 3 gap all round
+constexpr float kGroupGap = 8;      // inside that frame: the card to its GUI
 constexpr float kRowMinH = 64;      // a row without cards (a message in it) when it is not the only one
 constexpr float kAddGap = 6;        // last row to the add button
 constexpr float kAddBlockH = kU + kAddGap;   // what the add button takes under the last row
@@ -91,8 +101,18 @@ constexpr float kNoteW = 190;       // "open in row N": where the embed would be
 constexpr float kHdrClose = 16;     // the header's close box
 constexpr float kHdrQcW = 30;       // the header's QC button (the track Quick Controls drawer), right of the row number
 constexpr float kTqcGap = 6;        // a row's cards to its track Quick Controls drawer
+constexpr float kTqcPairExtra = 25;  // one cell wider with the R | W pair (core 0.11.0), so the slots keep their pitch
 constexpr float kTqcMaxW = 774;     // the drawer at Cubase's strip slot pitch of 92: 34.4 + 8 x 92 - 3.2 + 6.4
 constexpr float kTqcCapH = 14;      // a drawer slot's top line: what it drives (an insert, the instrument, the track's channel)
+
+// Track modulators (0.13.0): after a row's insert cards a thin divider and Cubase's Modulators panel of the row's track (the window only).
+constexpr float kModDivW = 14;      // the divider: a line, the label standing on its end, a line (rack-modulators-demo.html .mdiv)
+constexpr float kModDivGap = 8;     // between the divider and the panel beside it (the cards' own gap is 15)
+constexpr float kModDivGrab = 4;    // the divider's grab area reaches this far past its 14 px each side (into the gaps; the cards are clipped before them)
+constexpr float kMinInsW = 120;     // the narrowest the inserts' side of the divider gets (the dragged divider stops there)
+constexpr float kMinModW = 320;     // the narrowest the modulators' side gets: one of the panel's cards and its scroll bar
+constexpr float kModWantW = 640;    // what the panel asks for when the divider is automatic: two of its cards
+constexpr float kModPanelH = 350;   // the panel's height (Cubase's Lower Zone gives it 350)
 
 // Embedded plug-in card top bar metrics (DIPs), measured from Cubase 16 VSTFxHeader
 // (common.xml + a reference capture at 1.5x: 42 px bar = 28 DIP, 27 px buttons = 18 DIP).
@@ -118,7 +138,6 @@ constexpr float kEmbedMinInnerW = 3 * kEmbedBtnW + 2 * kEmbedBarPadX + 2 * kEmbe
 // Settings menu metrics (Cubase command menu)
 constexpr float kMenuRowH = 25;
 constexpr float kMenuPadY = 4;
-constexpr int   kSettingsItemCountBase = 3;      // the checkbox rows; two more (the default view) with Quick Controls
 
 // Quick Controls (DIPs). The tool row is the fixed 19 px row at the top of the parameter area, in both modes.
 constexpr float kToolH = 19;        // the embed strip's buttons (Cubase's drawer: 25 x 18.4)
@@ -134,7 +153,7 @@ constexpr float kQcBoxH = 38;       // the box: name line over value line, 19 ea
 constexpr float kQcKnobR = 14;
 constexpr float kQcStripH = 110;    // Cubase's QC drawer height (common.xml min-size 0,110)
 constexpr float kModDrawerH = 150;   // Cubase's Modulation Connections drawer: its window grows 525 -> 712 px at 125 % = 149.6 DIP
-constexpr float kQcStripMinInnerW = 372;   // the strip is not drawn narrower than this: 8 slots of 42 + the buttons
+constexpr float kQcStripMinInnerW = 372;   // the strip is not drawn narrower than this: 8 slots of 42 + the buttons (the track drawer, with its R | W pair, gets about 35.5 per slot)
 constexpr float kDdRowH = 22;       // name dropdown
 constexpr float kDdPadY = 4;
 constexpr int   kDdMaxRows = 10;
@@ -176,8 +195,17 @@ bool rowsApi()
 // the selection and nothing else, laid out like the 0.6.3 rack. The Lower Zone views are placeholders while the window is open, so
 // "a window exists" is the same as "the view being laid out is the window".
 bool rowsUi();
-float rowsInset() { return rowsUi() ? kHdrW + kHdrGap : 0.f; }     // where the cards of a row start (the header is left of it)
+float rowsPad() { return rowsUi() ? kRowPad : 0.f; }               // the window: each row stands in a frame this thick (the Lower Zone has no rows)
+float rowsInset() { return rowsUi() ? kRowPad + kHdrW + kHdrGap : 0.f; }   // where the cards of a row start (the header is left of it)
 float addBlockH() { return rowsUi() ? kAddBlockH : 0.f; }
+
+// The track's Modulators panel of core 0.14.0 (Cubase's own, trackModPanel; modulatorCount of core 0.10.0 says which tracks have modulators).
+// Without it (an older core) the rows show no modulators. They are the window's: the Lower Zone has no room for them.
+bool modApi()
+{
+    return rowsApi() && CU_HOST_HAS_FN(H, modulatorCount) && CU_HOST_HAS_FN(H, trackModPanel);
+}
+bool modUi() { return modApi() && rowsUi(); }
 
 bool embedApi()
 {
@@ -257,6 +285,9 @@ bool tqcApi()
     return rowsApi() && CU_HOST_HAS_FN(H, trackQcRead) && CU_HOST_HAS_FN(H, trackQcClear) && CU_HOST_HAS_FN(H, trackQcEdit);
 }
 bool tqcLearnApi() { return tqcApi() && CU_HOST_HAS_FN(H, trackQcLearn); }
+// The Inspector header's Read all / Write all / Get Default QCs from Plug-in (core 0.11.0): without it the drawer has Learn and Remove all only.
+bool tqcHeaderApi() { return tqcApi() && CU_HOST_HAS_FN(H, trackQcHeader); }
+float tqcDrawerW() { return kTqcMaxW + (tqcHeaderApi() ? kTqcPairExtra : 0.f); }   // the header's R | W pair is two cells wide: the slots start further right
 
 // Cubase's Modulation Connections view in a child window under the card's top bar (core 0.5.0): without it the cell does nothing.
 bool modDrawerApi()
@@ -277,6 +308,9 @@ std::string trCubase(const char* en, const char* zhFallback)
     }
     return T(en, zhFallback ? zhFallback : en);
 }
+
+// Cubase's tooltip of the trash button in both QC drawers (the plug-in strip's and the track drawer's), one fallback for both.
+std::string trRemoveAllQc() { return trCubase("Remove All QC Assignments", "移除所有快速控制分配"); }
 
 std::string replaceFmtS(std::string fmt, const std::string& arg)
 {
@@ -311,6 +345,7 @@ CuColor glyph()        { return colOr(CU_COL_GLYPH, cuOverlay(buttonFill(), fg()
 CuColor scrollTrack()  { return colOr(CU_COL_SCROLLBAR_TRACK, divider()); }
 CuColor selection()    { return colOr(CU_COL_SELECTION, cuOverlay(col(CU_COL_BACKGROUND), fg(), .30f)); }
 CuColor selectionBorder() { return colOr(CU_COL_SELECTION_BORDER, cuOverlay(col(CU_COL_BACKGROUND), fg(), .40f)); }
+CuColor popupBorder()  { return colOr(CU_COL_POPUP_BORDER, cuOverlay(col(CU_COL_BACKGROUND), fg(), .10f)); }   // the outline of Cubase's framed panels (section headers, palette popups)
 // Cubase ZoneRendererHoverState (palette[8] = #8C8C8C @ 0.40 alpha; skin.srf delegates
 // insert:plugin+controls to C++; pixel-verified in a reference capture) + slot border lift on hover.
 constexpr CuColor kSlotHover = 0xFF8C8C8Cu;
@@ -331,6 +366,9 @@ struct Settings {
     bool reopenCubaseWindow = true;     // default reopen (true = reopen if was open; false = just close)
     bool defaultQc = true;              // default parameter view of a card: Quick Controls (false: parameter list)
     bool startFolded = true;            // cards without a state of their own start folded (mod.json "settings")
+    bool modBelow = false;              // new rows put their modulators in a row under the inserts (the last choice made with a row's Mod button)
+    bool alwaysOnTop = true;            // Insert Rack window stays above Cubase's windows (default on, like Cubase's plug-in windows)
+    float splitW = 0;                   // the divider the user dragged: the width of the inserts' side, DIPs from the row headers (0: automatic)
 } S;
 
 constexpr const char* kSetReembedTrack = "reembedOnTrackSwitch";
@@ -338,6 +376,9 @@ constexpr const char* kSetReembedTab   = "reembedOnTabSwitch";
 constexpr const char* kSetReopenWin    = "reopenCubaseWindow";
 constexpr const char* kSetDefaultView  = "defaultView";       // "qc" (default) or "list"
 constexpr const char* kSetStartFolded  = "startFolded";        // declared in mod.json: Settings > Mods
+constexpr const char* kSetModBelow     = "modulatorsBelow";    // the last placement chosen: new rows and the next session start with it
+constexpr const char* kSetAlwaysOnTop  = "alwaysOnTop";        // Insert Rack window Always on Top (default on)
+constexpr const char* kSetSplitW       = "dividerX";           // the dragged divider (the window's, kept across restarts); absent: automatic
 
 bool parseBoolSetting(const char* key, bool defVal)
 {
@@ -358,6 +399,7 @@ void loadSettings()
     S.reembedOnTabSwitch   = parseBoolSetting(kSetReembedTab, true);
     S.reopenCubaseWindow   = parseBoolSetting(kSetReopenWin, true);
     S.startFolded = parseBoolSetting(kSetStartFolded, true);
+    S.alwaysOnTop = parseBoolSetting(kSetAlwaysOnTop, true);
     S.defaultQc = true;
     if (H && H->settingGet) {
         char buf[64]{};
@@ -375,6 +417,27 @@ void saveBoolSetting(const char* key, bool v)
     if (H && H->settingSet) H->settingSet(H, key, v ? "true" : "false");
 }
 
+// Read once when the mod starts (loadSettings runs again on events): the divider's position and the modulators' placement are kept in memory while the mod runs.
+void loadSplitW()
+{
+    S.splitW = 0;
+    S.modBelow = parseBoolSetting(kSetModBelow, false);
+    if (!H || !H->settingGet) return;
+    char buf[64]{};
+    if (H->settingGet(H, kSetSplitW, buf, sizeof buf) <= 0) return;
+    float w = (float)atof(buf);
+    if (w >= kMinInsW && w < 20000.f) S.splitW = w;
+}
+
+void saveSplitW()
+{
+    if (!H || !H->settingSet) return;
+    char buf[32];
+    if (S.splitW > 0) snprintf(buf, sizeof buf, "%.0f", S.splitW);
+    else buf[0] = 0;
+    H->settingSet(H, kSetSplitW, buf);
+}
+
 void saveDefaultView(bool qc)
 {
     if (H && H->settingSet) H->settingSet(H, kSetDefaultView, qc ? "qc" : "list");
@@ -387,6 +450,7 @@ struct Param {
     std::string display;
     std::string lower;        // lowercase title for search
     bool readOnly = false;
+    bool valLoaded = false;   // lazy paramGet + paramToString on first visible / QC / sizeCard use
     int index = 0;            // position in the plug-in's parameter list (names the unnamed ones)
 };
 
@@ -400,6 +464,8 @@ struct Card {
     bool active = true, bypassed = false;
     bool editorShown = false; // Cubase's floating plug-in window open
     float bodyW = kBodyW;
+    bool paramsLoaded = false; // lazy parameter list load (skipped while folded / QC-only)
+    bool sized = false;        // bodyW measured with canvas
     std::vector<Param> params;
     std::vector<Param> extra; // hidden / program-change / bypass parameters: not listed, but a QC slot may point at one
     std::unordered_map<uint32_t, Param*> byId;   // ParamID -> its entry in params / extra (valid until the vectors change)
@@ -409,11 +475,13 @@ struct Card {
 };
 
 // One position in the chain: a plugin card, or a tile for the empty slots first..last.
+enum { IK_SLOT = 0, IK_MOD_DIV, IK_MOD_PANEL };   // Item::kind: a card or an empty-slot tile / the modulators' divider / Cubase's Modulators panel
 struct Item {
     int card = -1;            // index into Model::cards, -1 = empty-slot tile
     int row = 0;              // index into Model::rows
     int first = 0, last = 0;  // slot positions (0-based)
     bool trailing = false;    // the run after the last plugin
+    int kind = IK_SLOT;
 };
 
 // Per-track embedded plug-in memory for the current project session only.
@@ -439,12 +507,21 @@ struct Row {
     bool enabled = true;      // the track has a channel (Disable Track takes it away): the row says so instead of showing cards
     // The track's own Quick Controls drawer (0.8.0): open or not (kept across track switches: it shows the row's track), and the 8
     // slots as Cubase answered them at the last read (read again on every tick while it is on screen, and on CU_EVENT_TRACK_QC_CHANGED).
+    bool modBelow = S.modBelow;   // 0.12.0: this row's modulators stand in a row under its inserts (window only), not beside them behind the divider
     bool qcOpen = false;
     bool qcOk = false;        // the last read worked (a MIDI or folder track has none)
     int  qcFlags = 0;         // CU_TRACK_QC_FLAG_*
     CuTrackQcSlot qc[CU_QC_SLOTS]{};
     int  qcSel = 0;           // the slot Learn starts on (Cubase's learning slot while it learns)
     bool qcLearnMine = false; // Cubase's learn on this track was switched on here: it goes off with the drawer
+    // The Inspector header's values (0.10.0, core trackQcHeader), read with the slots: Read all, Write all, and whether "Get Default QCs
+    // from Plug-in" works for this track (instrument tracks; the button is not there otherwise, as in the Inspector).
+    bool qcHdrOk = false;
+    int  qcReadAll = 0, qcWriteAll = 0;
+    bool qcActOk = false;     // the Quick Controls on / off value (one global value for every track) was read
+    int  qcActive = 0;
+    bool qcDefaults = false;
+    bool qcDefaultsKnown = false;   // cached per track (static capability, reset on track/inserts/QC change)
     int firstItem = 0, nItems = 0;
     int firstCard = 0, nCards = 0;
 };
@@ -475,6 +552,9 @@ struct Model {
     // Card selection (clicks on the names), shared by the Lower Zone and the window; the anchor is the last card clicked.
     std::set<CuInsert> selected;
     CuInsert selAnchor = nullptr;
+    // Modulators (0.13.0): the rows whose track the core would not show a Modulators panel for (trackModPanel -1: not listed, ...), by row id and
+    // track. Such a row shows no modulators until its track changes or the track list does (CU_EVENT_TRACKS_CHANGED).
+    std::map<int, CuTrack> panelRefused;
 } M;
 
 // ---- per-canvas view state ------------------------------------------------
@@ -528,6 +608,8 @@ struct Pan {
 struct Drag {
     bool on = false;
     bool hscroll = false;        // dragging the card row's h-scrollbar thumb
+    bool divider = false;        // dragging the divider between the inserts and the modulators
+    float dividerGrab = 0;       // pointer x minus the divider's left edge when it was pressed
     bool vscroll = false;        // dragging a parameter list's overlay scrollbar (insert = its card)
     bool embedVScroll = false;   // dragging an embedded card's inner vertical scrollbar thumb
     bool rowsVScroll = false;    // dragging the rows' vertical scrollbar thumb
@@ -547,7 +629,8 @@ struct Drag {
     float startW = 0, startH = 0;
 };
 
-enum class RowKind { Card, Tile, Embed, Note };   // Note: where an embed would be, when its insert is embedded in an earlier row
+enum class RowKind { Card, Tile, Embed, Note, Divider };   // Note: where an embed would be, when its insert is embedded in an earlier row
+                                                          // Divider: the modulators' divider (Cubase's panel beside it is not an entry: Layout::panels)
 struct RowEntry {
     RowKind  kind = RowKind::Card;
     int      row = 0;            // Model::rows index
@@ -555,6 +638,8 @@ struct RowEntry {
     int      cardIdx = -1;       // Model::cards index (for Card / Embed)
     CuInsert insert = nullptr;   // for Card / Embed
     float    x = 0, y = 0, w = 0, h = 0;   // content-space x (before hscroll), canvas y
+    bool     still = false;      // the divider: stands still (everything else scrolls with View::hscroll)
+    float    clipL = 0, clipR = 0;   // where the entry is cut on the left and on the right (canvas x): the row headers / the divider / the rows' right edge
     bool     needVBar = false;   // Embed only: inner vertical scrollbar active
     float    plugViewW = 0, plugViewH = 0; // Embed only: visible plug-in viewport size inside card
     float    topH = kEmbedTopBarH;         // Embed only: top bar + the QC strip when it is open (the plug-in GUI starts under it)
@@ -586,7 +671,7 @@ struct EmbedTopBarLayout {
 };
 
 // What a point hits inside the Quick Controls of a card or of an embed's strip.
-enum { QH_NONE = 0, QH_LEARN, QH_DEFAULTS, QH_REMOVE, QH_SLOT, QH_KNOB, QH_NAME, QH_VALUE };
+enum { QH_NONE = 0, QH_LEARN, QH_DEFAULTS, QH_REMOVE, QH_SLOT, QH_KNOB, QH_NAME, QH_VALUE, QH_READ_ALL, QH_WRITE_ALL, QH_ACTIVE };
 struct QcHit {
     int    part = QH_NONE;
     int    slot = -1;
@@ -628,10 +713,11 @@ struct View {
     bool owner = true;           // this view drives the embeds and shows the cards (see applyOwnership); others show a placeholder
     ULONGLONG activeAt = 0;      // last time the user touched this view or it was shown: of several Lower Zone views the latest owns
     float w = 0, h = 0;
-    float hscroll = 0;
+    float hscroll = 0;           // the inserts' side (the whole row without modulators beside it)
     float vscroll = 0;           // the rows' vertical scroll (the card area scrolls up by this much)
     std::map<CuInsert, CardView> cv;        // keyed by plugin so filters survive rebuilds
     std::map<CuInsert, EmbedCard> embeds;   // live embedded plug-in GUI cards in this view
+    std::map<int, CuTrack> panels;          // Cubase's Modulators panels shown in this canvas: row id (trackModPanel's id) -> its track
     CuInsert focusSearch = nullptr;
     size_t caret = 0;            // byte offset of the caret in the focused search text
     size_t selAnchor = 0;        // other end of the selection (== caret: none)
@@ -646,6 +732,7 @@ struct View {
     int hoverEmbedBtn = 0;       // EBTN_*
     int hoverEmbedVBar = 0;      // VBAR_*
     int hoverHBar = 0;           // HBAR_*
+    bool hoverDivider = false;   // the pointer is on the modulators' divider
     bool hoverSettingsBtn = false;
     int  hoverHdr = -1;              // Model::rows index of the row header the pointer is over
     bool hoverHdrClose = false;      // ... and over its close box
@@ -653,6 +740,7 @@ struct View {
     int  hoverRowsVBar = 0;          // VBAR_* of the rows' scrollbar
     bool hoverWindowBtn = false;     // the header's "open in window" button
     bool hoverPlaceholderBtn = false;   // the placeholder's "bring back" button
+    bool hoverPlaceholderIcon = false;  // the placeholder's window icon
     ULONGLONG noDoubleUntil = 0;        // the second press of a double click that folded / unfolded a card lands on other controls: ignored
     bool settingsOpen = false;
     int hoverMenuRow = -1;
@@ -668,6 +756,7 @@ struct View {
     int  hoverTqcRow = -1;           // Model::rows index of the track Quick Controls drawer the pointer is over
     QcHit hoverTqc;                  // ... and what in it
     bool hoverHdrQc = false;         // the row header's QC button
+    bool hoverHdrMod = false;        // ... its Mod button (modulators below / beside)
     Drag drag;
     Pan pan;
     CuPoint lastPos{ 0, 0 };     // last mouse position while inside the canvas
@@ -678,6 +767,10 @@ struct View {
     bool syncAgain = false;
     bool syncDeferred = false;   // a plug-in resized itself under the mouse: settle on release
     ULONGLONG retryAt = 0;       // a failed resize negotiation is tried again then
+    bool deferHeavy = false;     // newly opened window / ownership handover: paint first frame before opening Modulators panels & embeds
+    bool heavyPosted = false;    // postToUi already queued to run Modulators panel open after window first paint
+    bool heavyPending = false;   // deferred embeds stepped one per timer tick so WM_PAINT + unpark run between them
+    std::set<CuInsert> heavyTried;   // inserts already attempted in the current deferred handover (prevents retry loops on failure)
 };
 
 std::vector<View*> g_views;
@@ -807,7 +900,8 @@ void watchRow(Row& r)
 }
 // ---- track Quick Controls: a row's drawer reads its track's 8 slots; Learn is Cubase's own -------------------------------
 // Reads the slots (nothing of Cubase's is kept: the next read asks again). True when anything changed.
-bool readTrackQc(Row& r)
+// When sharedAct is supplied (multiple drawers polled in one timer tick), QCActive is read once and shared.
+bool readTrackQc(Row& r, bool* sharedActValid = nullptr, int32_t* sharedAct = nullptr)
 {
     CuTrackQcSlot tmp[CU_QC_SLOTS];
     memset(tmp, 0, sizeof tmp);
@@ -816,7 +910,34 @@ bool readTrackQc(Row& r)
     int n = (tqcApi() && r.track && r.enabled) ? H->trackQcRead(r.track, tmp, CU_QC_SLOTS, &flags) : -1;
     bool ok = n >= 0;
     if (!ok) { memset(tmp, 0, sizeof tmp); flags = 0; }
-    bool changed = ok != r.qcOk || flags != r.qcFlags || memcmp(tmp, r.qc, sizeof tmp) != 0;
+    bool hdrOk = false, defaults = r.qcDefaults;
+    int32_t rd = 0, wr = 0, act = 0;
+    bool actOk = false;
+    if (ok && tqcHeaderApi()) {
+        if (sharedActValid && sharedAct && *sharedActValid) {
+            actOk = true;
+            act = *sharedAct;
+        } else {
+            actOk = H->trackQcHeader(r.track, "QCActive", 0, &act) == 0;
+            if (!actOk) act = 0;
+            if (sharedActValid && sharedAct && actOk) { *sharedActValid = true; *sharedAct = act; }
+        }
+        hdrOk = H->trackQcHeader(r.track, "QCReadAll", 0, &rd) == 0 && H->trackQcHeader(r.track, "QCWriteAll", 0, &wr) == 0;
+        if (!hdrOk) { rd = wr = 0; defaults = false; }
+        else if (!r.qcDefaultsKnown) {
+            int32_t sup = 0;
+            defaults = H->trackQcHeader(r.track, "supportSetDefaultFactoryQC", 0, &sup) == 0 && sup == 1;
+            r.qcDefaultsKnown = true;
+        }
+    } else {
+        defaults = false;
+    }
+    bool changed = ok != r.qcOk || flags != r.qcFlags || memcmp(tmp, r.qc, sizeof tmp) != 0 ||
+                   hdrOk != r.qcHdrOk || rd != r.qcReadAll || wr != r.qcWriteAll || defaults != r.qcDefaults ||
+                   actOk != r.qcActOk || act != r.qcActive;
+    if (hdrOk && r.qcHdrOk && (rd != r.qcReadAll || wr != r.qcWriteAll || defaults != r.qcDefaults))   // the Inspector's buttons, or a click here
+        H->log(H, CU_LOG_INFO, "track QC header of row (id %d), track %p: Read all %d, Write all %d, defaults %s", r.id, (void*)r.track,
+               (int)rd, (int)wr, defaults ? "offered" : "not offered");
     if (ok && r.qcOk)                                                  // an assignment came or went (learn, the Inspector, Clear)
         for (int k = 0; k < CU_QC_SLOTS; ++k)
             if (tmp[k].assigned != r.qc[k].assigned || strcmp(tmp[k].target, r.qc[k].target) || strcmp(tmp[k].name, r.qc[k].name))
@@ -824,6 +945,14 @@ bool readTrackQc(Row& r)
                        tmp[k].assigned ? tmp[k].target : "(empty)", tmp[k].assigned ? " / " : "", tmp[k].assigned ? tmp[k].name : "");
     r.qcOk = ok;
     r.qcFlags = flags;
+    r.qcHdrOk = hdrOk;
+    r.qcReadAll = rd;
+    r.qcWriteAll = wr;
+    r.qcDefaults = defaults;
+    if (actOk && r.qcActOk && act != r.qcActive)                       // the Inspector's power button, or another row's
+        H->log(H, CU_LOG_INFO, "track QC on / off of row (id %d), track %p: %d", r.id, (void*)r.track, (int)act);
+    r.qcActOk = actOk;
+    r.qcActive = act;
     memcpy(r.qc, tmp, sizeof tmp);
     if (!(flags & CU_TRACK_QC_FLAG_LEARNING)) r.qcLearnMine = false;   // ended: Esc, the Inspector's button, a touch did it, the core
     for (int k = 0; k < CU_QC_SLOTS; ++k)
@@ -853,6 +982,12 @@ void setRowTrack(Row& r, CuTrack t)
     r.enabled = true;
     r.qcOk = false;                     // the drawer stays open and shows the new track's slots at the next read
     r.qcFlags = 0;
+    r.qcHdrOk = false;
+    r.qcReadAll = r.qcWriteAll = 0;
+    r.qcDefaults = false;
+    r.qcDefaultsKnown = false;
+    r.qcActOk = false;
+    r.qcActive = 0;
     memset(r.qc, 0, sizeof r.qc);
     r.qcSel = 0;
     watchRow(r);
@@ -994,13 +1129,15 @@ bool rowsUi() { return rowsApi() && windowOpen(); }
 // With no window and several projects open there is one Lower Zone view per project: the owner is the active project's view
 // (the core says which project a canvas is in), even while its tab is not the shown one (MixConsole in its Lower Zone: the
 // plug-ins close and learn stops, they do not move to another project's view). Without that answer, or among views of
-// one project: the one on screen that the user touched last, and a hidden one only when none shows.
+// one project: the one on screen that the user touched last, and a hidden one only when none shows. A view the core puts in an
+// inactive project never owns (not even as the only Lower Zone view): the cards are the active project's, it shows the placeholder.
 const View* lowerOwner()
 {
     const View* best = nullptr;
     bool bestShown = false, bestActive = false;
     for (const View* v : g_views) {
         if (v->isWindow) continue;
+        if (CU_HOST_HAS_FN(H, canvasInActiveProject) && H->canvasInActiveProject(v->canvas) == 0) continue;
         bool shown = CU_HOST_HAS_FN(H, canvasVisible) && H->canvasVisible(v->canvas) != 0;
         bool active = CU_HOST_HAS_FN(H, canvasInActiveProject) && H->canvasInActiveProject(v->canvas) == 1;
         bool better = !best || (active != bestActive ? active : shown != bestShown ? shown : v->activeAt > best->activeAt);
@@ -1010,6 +1147,13 @@ const View* lowerOwner()
 }
 bool wantsOwnership(const View& v) { return v.isWindow || (!windowOpen() && lowerOwner() == &v); }
 bool ownsEmbeds(const View& v) { return v.owner; }
+
+struct Layout;
+// Always inset the row by kRowPad in the Lower Zone too (embedded or not), so an embedded insert's
+// 1 px groupFrame stays clear of the toolbar line, zone borders and scrollbar without shifting cards when embeds open/close.
+float areaPad(const View&) { return kRowPad; }
+float areaInset(const View&) { return rowsUi() ? kRowPad + kHdrW + kHdrGap : kRowPad; }
+float areaRight(const View& v, const Layout& L);
 
 // The canvas the model measures its text with: the owner's, else any.
 CuCanvas modelCanvas()
@@ -1042,6 +1186,13 @@ void closeModDrawerOf(CuInsert ins)
 
 // ---- unified row layout --------------------------------------------------------------
 int  itemCount() { return (int)M.items.size(); }
+// The row's track has modulators (the divider's item stands in its chain): the Mod button and the menu item are there.
+bool rowHasModSlot(const Row& r)
+{
+    for (int i = r.firstItem; i < r.firstItem + r.nItems && i < (int)M.items.size(); ++i)
+        if (M.items[i].kind == IK_MOD_DIV) return true;
+    return false;
+}
 bool isTile(int it) { return it >= 0 && it < itemCount() && M.items[it].card < 0; }
 int  cardOf(int it) { return (it >= 0 && it < itemCount()) ? M.items[it].card : -1; }
 float cardW(int ci) { return isFolded(M.cards[ci]) ? kFoldW : M.cards[ci].bodyW + 2 * kPad; }
@@ -1066,11 +1217,24 @@ struct Layout {
     std::vector<Band> bands;
     std::vector<Drawer> drawers;
     CuRect addBtn{};            // the add-row button under the last row (w == 0: none)
-    bool hasH = false, hasV = false;
-    float totalW = 0;           // content width, the header inset included
+    bool hasH = false, hasV = false;   // a scrollbar row under the inserts' side / a vertical bar right of the rows
+    // The modulators' divider (0.11.0): the inserts' side is [inset, aRight] and scrolls sideways, the modulators' side [bLeft, the rows' right
+    // edge] holds Cubase's panel, which scrolls its own cards. Without a divider (no modulators, the Lower Zone) the inserts' side is the whole row.
+    bool split = false;
+    float splitX = 0;           // the divider's left edge
+    float aRight = 0;           // where the inserts' side is cut on the right
+    float bLeft = 0;            // where the modulators' side starts
+    float hmax = 0;             // how far the inserts scroll sideways
     float totalH = 0;           // content height from the top of the card area
     float viewW = 0;            // the canvas width left of the vertical scrollbar
     float areaH = 0;            // the height of the card area (above the horizontal scrollbar)
+    // Cubase's Modulators panel of a row (0.13.0): not an entry, nothing of ours is drawn or hit there. It fills its side (behind the divider) or
+    // the row's width (under the inserts) and does not scroll sideways: it scrolls its own cards.
+    struct Panel { int row = 0; bool beside = false; float x = 0, y = 0, w = 0, h = 0, clipL = 0, clipR = 0; };
+    std::vector<Panel> panels;
+    // The frame around an embedded insert's card and its GUI (0.14.0): scrolls and is cut like the entries it holds.
+    struct Group { int row = 0; float x = 0, y = 0, w = 0, h = 0, clipL = 0, clipR = 0; };
+    std::vector<Group> groups;
 };
 
 // Content coordinates first (x from the canvas left edge before the horizontal scroll, y from the top of the card area), then
@@ -1084,24 +1248,67 @@ Layout layoutPass(const View& v, bool hasH, bool hasV)
     L.areaH = std::max(kU + 2 * kPad, v.h - kAreaTop - (hasH ? kHBarH : 0.f));
     if (!ownsEmbeds(v)) return L;   // a placeholder is drawn instead of the cards
     const float areaH = L.areaH;
-    const float inset = rowsInset();
+    const float inset = areaInset(v);
     // The tallest a row gets: with one row (the old rack) the row and the add button fill the area, so nothing scrolls.
-    const float cap = std::max(kU + 2 * kPad, areaH - addBlockH() - (rowsUi() && v.isWindow ? kCardTopWin : 0.f));
+    const float pad = areaPad(v);
+    const float cap = std::max(kU + 2 * kPad, areaH - addBlockH() - (rowsUi() && v.isWindow ? kCardTopWin : 0.f) - 2 * pad);
     L.entries.reserve(M.items.size() + v.embeds.size());
-    float y = 0, widest = 0;
+    const float rightEdge = L.viewW - pad;   // areaRight(v, L)
+    float y = pad, widestA = 0, widestB = 0;   // a row's frame is `pad` bigger than its band all round; widestA: the furthest the inserts of the rows with a
+                                               // divider reach (x), widestB: the widest their modulators are (from their own start)
+    bool anyDiv = false;
+    std::vector<char> rowSide(M.rows.size(), 0);   // the row has its modulators behind a divider
     int builtRows = 0;
     for (const Row& r : M.rows) builtRows += rowBuilt(r) ? 1 : 0;
     bool firstBand = true;
     for (int ri = 0; ri < (int)M.rows.size(); ++ri) {
         const Row& row = M.rows[ri];
         if (!rowBuilt(row)) continue;
-        if (!firstBand) y += kRowsGap;
+        if (!firstBand) y += kRowsGap + 2 * pad;
         firstBand = false;
         const float top = y;
         const size_t firstEntry = L.entries.size();
         float x = inset;
-        bool any = false;
+        bool any = false, hasDiv = false;
+        const bool below = row.modBelow && modUi();   // its modulators in a row under the inserts: no divider, the second line starts under the first
+        size_t divEntry = 0;
+        float belowOff = 0;                        // how far down that second line starts from the row's top
+        float endA = inset;                        // where this row's inserts end
         for (int i = row.firstItem; i < row.firstItem + row.nItems; ++i) {
+            const bool isDiv = M.items[i].kind == IK_MOD_DIV;
+            if (isDiv && below) {                  // no divider: what follows is a second line of the row
+                float aH = 0.f;
+                for (size_t k = firstEntry; k < L.entries.size(); ++k) aH = std::max(aH, L.entries[k].h);
+                endA = x;
+                hasDiv = true;
+                belowOff = aH + kTqcGap;
+                x = inset;
+                any = false;
+                continue;
+            }
+            if (isDiv) {                           // the modulators' divider: as high as the band (set below); what follows is the other side, laid out from 0
+                RowEntry e{};
+                e.kind = RowKind::Divider;
+                e.row = ri;
+                e.itemIdx = i;
+                e.x = 0; e.y = top; e.w = kModDivW; e.h = rackCardH(cap);
+                endA = x;
+                divEntry = L.entries.size();
+                hasDiv = anyDiv = true;
+                L.entries.push_back(e);
+                x = 0;
+                any = false;
+                continue;
+            }
+            if (M.items[i].kind == IK_MOD_PANEL) {   // the panel: as wide as its side (set below), here what it asks for
+                Layout::Panel pn;
+                pn.row = ri;
+                pn.x = x; pn.y = top; pn.w = kModWantW; pn.h = std::min(cap, kModPanelH);
+                x += pn.w;
+                any = true;
+                L.panels.push_back(pn);
+                continue;
+            }
             if (any) x += kCardGap;
             any = true;
             if (isTile(i)) {
@@ -1116,20 +1323,23 @@ Layout layoutPass(const View& v, bool hasH, bool hasV)
             }
             int ci = cardOf(i);
             const Card& card = M.cards[ci];
+            auto eit = v.embeds.find(card.insert);
+            // This row's card holds the embed: the card and the GUI stand in one frame, the frame as far from the neighbours as a card is.
+            const bool group = eit != v.embeds.end() && ci == cardIndex(card.insert);
+            const float gp = group ? kGroupPad : 0.f, groupX = x;
             RowEntry ce{};
             ce.kind = RowKind::Card;
             ce.row = ri;
             ce.itemIdx = i;
             ce.cardIdx = ci;
             ce.insert = card.insert;
-            ce.x = x; ce.y = top; ce.w = cardW(ci); ce.h = rackCardH(cap);
-            x += ce.w;
+            ce.x = x + gp; ce.y = top + gp; ce.w = cardW(ci); ce.h = rackCardH(cap - 2 * gp);
+            x = ce.x + ce.w;
             L.entries.push_back(ce);
 
-            auto eit = v.embeds.find(card.insert);
             if (eit == v.embeds.end()) continue;
-            x += kCardGap;
-            if (ci != cardIndex(card.insert)) {   // the same plug-in in an earlier row holds the embed: say where
+            x += group ? kGroupGap : kCardGap;
+            if (!group) {   // the same plug-in in an earlier row holds the embed: say where
                 RowEntry ne{};
                 ne.kind = RowKind::Note;
                 ne.row = ri;
@@ -1143,13 +1353,13 @@ Layout layoutPass(const View& v, bool hasH, bool hasV)
             }
             const EmbedCard& ec = eit->second;
             float topH = embedTopH(ec), chrome = 2 * kPad + topH;
-            float availPlugH = std::max(0.f, cap - chrome);
+            float availPlugH = std::max(0.f, cap - 2 * gp - chrome);
             bool needVBar = !v.isWindow && (ec.plugH > availPlugH + 0.5f) && availPlugH > 0.f;   // the window clips instead
             float baseW = std::max(kEmbedMinInnerW, ec.plugW);
             if (drawerH(ec) > 0.f) baseW = std::max(baseW, kQcStripMinInnerW);
             float innerW = baseW + (needVBar ? kVBarW : 0.f);
             float ew = innerW + 2 * kPad;
-            float eh = std::min(cap, ec.plugH + chrome);   // the plug-in's height plus the top bar (and the QC drawer)
+            float eh = std::min(cap - 2 * gp, ec.plugH + chrome);   // the plug-in's height plus the top bar (and the QC drawer)
             float plugViewH = std::max(0.f, std::min(ec.plugH, eh - chrome));
             RowEntry ee{};
             ee.kind = RowKind::Embed;
@@ -1157,38 +1367,92 @@ Layout layoutPass(const View& v, bool hasH, bool hasV)
             ee.itemIdx = i;
             ee.cardIdx = ci;
             ee.insert = card.insert;
-            ee.x = x; ee.y = top; ee.w = ew; ee.h = eh;
+            ee.x = x; ee.y = top + gp; ee.w = ew; ee.h = eh;
             ee.needVBar = needVBar;
             ee.plugViewW = baseW;
             ee.plugViewH = plugViewH;
             ee.topH = topH;
-            x += ee.w;
+            x += ee.w + gp;
             L.entries.push_back(ee);
+            L.groups.push_back({ ri, groupX, top, x - groupX, std::max(ce.h, ee.h) + 2 * gp, 0, 0 });
         }
-        widest = std::max(widest, any ? x + kMargin : inset);
         float maxH = 0.f;
-        for (size_t k = firstEntry; k < L.entries.size(); ++k) maxH = std::max(maxH, L.entries[k].h);
-        float bandH = any ? maxH : (builtRows == 1 ? cap : kRowMinH);
+        for (auto& pn : L.panels) {
+            if (pn.row != ri) continue;
+            pn.beside = !below;
+            if (below) pn.y += belowOff;
+            maxH = std::max(maxH, pn.y - top + pn.h);
+        }
+        if (hasDiv && !below) {
+            L.entries[divEntry].still = true;
+            widestB = std::max(widestB, any ? x : 0.f);
+            widestA = std::max(widestA, endA);
+            rowSide[ri] = 1;
+        }
+        for (size_t k = firstEntry; k < L.entries.size(); ++k) maxH = std::max(maxH, L.entries[k].y - top + L.entries[k].h);
+        for (const auto& g : L.groups)
+            if (g.row == ri) maxH = std::max(maxH, g.y - top + g.h);
+        float bandH = L.entries.size() > firstEntry || maxH > 0.f ? maxH : (builtRows == 1 ? cap : kRowMinH);
+        for (size_t k = firstEntry; k < L.entries.size(); ++k)
+            if (L.entries[k].kind == RowKind::Divider) L.entries[k].h = bandH;
         float dh = 0.f;
         if (row.qcOpen && tqcApi() && rowsUi()) {   // the window: its track's Quick Controls under the cards, from where they start, not scrolled sideways
             dh = kTqcGap + kQcStripH + kTqcCapH;
-            float dw = std::min(kTqcMaxW, std::max(kQcStripMinInnerW, L.viewW - inset));
+            float dw = std::min(tqcDrawerW(), std::max(kQcStripMinInnerW, L.viewW - inset - pad));
             L.drawers.push_back({ ri, { inset, top + bandH + kTqcGap, dw, kQcStripH + kTqcCapH } });
         }
         L.bands.push_back({ ri, top, bandH, dh });
         y = top + bandH + dh;
     }
-    L.totalW = widest;
+    if (anyDiv) {   // the divider: the width of the inserts' side is the user's (S.splitW), else what the inserts need, the modulators keeping some room
+        const float minS = inset + kMinInsW + kModDivGap;
+        const float maxS = std::max(minS, rightEdge - kModDivW - kModDivGap - kMinModW);
+        float s;
+        if (S.splitW > 0) {
+            s = inset + S.splitW + kModDivGap;
+        } else {
+            const float bWant = std::min(widestB, std::max(kMinModW, (rightEdge - inset) * .4f));
+            s = std::min(widestA + kModDivGap, rightEdge - kModDivW - kModDivGap - bWant);
+        }
+        s = std::clamp(s, minS, maxS);
+        s = std::max(inset + kModDivGap, std::min(s, rightEdge - kModDivW - kModDivGap));   // a window too narrow for both sides: the divider still stands inside the rows
+        L.split = true;
+        L.splitX = s;
+        L.aRight = s - kModDivGap;
+        L.bLeft = s + kModDivW + kModDivGap;
+        for (auto& e : L.entries)
+            if (e.still) e.x = s;
+    } else {
+        L.aRight = rightEdge;
+    }
+    for (auto& e : L.entries) {                // where each entry is cut, and how far the inserts scroll
+        if (e.still) { e.clipL = e.x; e.clipR = e.x + e.w; continue; }
+        e.clipL = inset;
+        e.clipR = L.split && rowSide[e.row] ? L.aRight : rightEdge;
+        L.hmax = std::max(L.hmax, e.x + e.w - e.clipR);
+    }
+    for (auto& g : L.groups) {
+        g.clipL = inset;
+        g.clipR = L.split && rowSide[g.row] ? L.aRight : rightEdge;
+        L.hmax = std::max(L.hmax, g.x + g.w - g.clipR);
+    }
     // The rows sit like Modulators' row: the window right under the toolbar band, the Lower Zone centred in the spare height (up to 12 above).
-    float contentH = y + (rowsUi() ? kAddGap + kU : 0.f);
+    float contentH = y + pad + (rowsUi() ? kAddGap + kU : 0.f);
     float off = v.isWindow ? kCardTopWin : std::floor(std::clamp((areaH - contentH) * .5f, 0.f, kCardTopZone) + .5f);
     L.totalH = off + contentH;
     float vs = rowsUi() ? std::clamp(v.vscroll, 0.f, std::max(0.f, L.totalH - areaH)) : 0.f;
     float shift = kAreaTop + off - vs;
     for (auto& e : L.entries) e.y += shift;
+    for (auto& g : L.groups) g.y += shift;
     for (auto& b : L.bands) b.y += shift;
     for (auto& d : L.drawers) d.rect.y += shift;
-    if (rowsUi()) L.addBtn = { 0, y + kAddGap + shift, kHdrW, kU };
+    for (auto& pn : L.panels) {
+        pn.y += shift;
+        pn.x = pn.clipL = pn.beside ? L.bLeft : inset;
+        pn.clipR = rightEdge;
+        pn.w = std::max(1.f, pn.clipR - pn.x);
+    }
+    if (rowsUi()) L.addBtn = { pad, y + pad + kAddGap + shift, kHdrW, kU };   // under the last row's frame, in line with the headers
     return L;
 }
 
@@ -1198,7 +1462,7 @@ Layout buildLayout(const View& v)
     Layout L;
     for (int pass = 0; pass < 4; ++pass) {
         L = layoutPass(v, hasH, hasV);
-        bool needH = L.totalW > L.viewW + 0.5f;
+        bool needH = L.hmax > 0.5f;
         bool needV = rowsUi() && L.totalH > L.areaH + 0.5f;
         if (!(needH && !hasH) && !(needV && !hasV)) break;   // only ever adds a bar: no flip-flop
         hasH = hasH || needH;
@@ -1207,20 +1471,18 @@ Layout buildLayout(const View& v)
     return L;
 }
 
-std::vector<RowEntry> buildRowLayout(const View& v, bool& hasHBarOut, float& totalWOut)
+std::vector<RowEntry> buildRowLayout(const View& v)
 {
-    Layout L = buildLayout(v);
-    hasHBarOut = L.hasH;
-    totalWOut = L.totalW;
-    return std::move(L.entries);
+    return std::move(buildLayout(v).entries);
 }
 
-float contentWidth(const View& v) { return buildLayout(v).totalW; }
 float viewWidth(const View& v) { return buildLayout(v).viewW; }          // the canvas width left of the vertical scrollbar
-float maxHScroll(const View& v)
+float entryScroll(const View& v, const RowEntry& re) { return re.still ? 0.f : v.hscroll; }   // the divider stands still
+// Keeps the sideways scroll inside what the inserts can scroll (the rows may have shrunk, the window may have grown).
+void clampHScroll(View& v)
 {
     Layout L = buildLayout(v);
-    return std::max(0.f, L.totalW - L.viewW);
+    v.hscroll = std::clamp(v.hscroll, 0.f, L.hmax);
 }
 float maxVScroll(const View& v)
 {
@@ -1234,18 +1496,17 @@ bool hasVScrollbar(const View& v) { return buildLayout(v).hasV; }
 float cardH(const View& v)
 {
     Layout L = buildLayout(v);
-    return std::max(kU + 2 * kPad, L.areaH - addBlockH() - (rowsUi() && v.isWindow ? kCardTopWin : 0.f));
+    return std::max(kU + 2 * kPad, L.areaH - addBlockH() - (rowsUi() && v.isWindow ? kCardTopWin : 0.f) - 2 * areaPad(v));
 }
 
 CuRect entryScreenRect(const View& v, const RowEntry& re)
 {
-    return { re.x - v.hscroll, re.y, re.w, re.h };
+    return { re.x - entryScroll(v, re), re.y, re.w, re.h };
 }
 
 bool findCardEntry(const View& v, int ci, RowEntry& out)
 {
-    bool hasHBar = false; float totalW = 0.f;
-    for (const auto& re : buildRowLayout(v, hasHBar, totalW)) {
+    for (const auto& re : buildRowLayout(v)) {
         if (re.kind == RowKind::Card && re.cardIdx == ci) { out = re; return true; }
     }
     return false;
@@ -1253,8 +1514,7 @@ bool findCardEntry(const View& v, int ci, RowEntry& out)
 
 bool findEmbedEntry(const View& v, CuInsert ins, RowEntry& out)
 {
-    bool hasHBar = false; float totalW = 0.f;
-    for (const auto& re : buildRowLayout(v, hasHBar, totalW)) {
+    for (const auto& re : buildRowLayout(v)) {
         if (re.kind == RowKind::Embed && re.insert == ins) { out = re; return true; }
     }
     return false;
@@ -1275,59 +1535,75 @@ CuRect windowBtnRect(const View& v) { return { v.w - kU, kBarTop, kU, kBarH }; }
 bool hasSettingsBtn(const View& v) { return v.w >= kFieldW + kU + 8.f; }
 CuRect settingsBtnRect(const View& v) { return { v.w - kU - (hasWindowBtn(v) ? kU + kBtnGap : 0.f), kBarTop, kU, kBarH }; }
 
-// Placeholder of a view that does not own the embeds: a line of text and, while the window is open, the button that brings
-// the cards back, centred under the toolbar. A view of another project has the line only.
-struct PhRects { CuRect text, btn; };
+// Placeholder of a view that does not own the embeds: while the window is open, a line of text, under it the window icon
+// (brings the window to the front) and the button that brings the cards back; in an inactive project (no window open),
+// only the line of text centred under the toolbar.
+struct PhRects { CuRect text, icon, btn; };
 const char* placeholderText()
 {
-    return windowOpen() ? T("Opened in a window", "已在窗口中打开") : T("Shown in another project window", "已在另一个工程窗口中显示");
+    return windowOpen() ? T("Opened in a window", "已在窗口中打开")
+                        : T("Shown in the active project", "已在激活的工程中显示");
 }
 const char* placeholderButton() { return T("Bring back", "收回"); }
 PhRects placeholderRects(const View& v)
 {
-    bool btn = windowOpen();
+    bool win = windowOpen();
     float bw = std::ceil(v.canvas ? H->measureText(v.canvas, placeholderButton(), CU_FONT_LABEL) : 60.f) + 28.f;
-    float total = btn ? kU + kPhGap + kU : kU;
+    float total = win ? (kU + kPhGap + kU + kPhGap + kU) : kU;
     float y0 = kAreaTop + std::max(0.f, (v.h - kAreaTop - total) / 2.f);
     return { { 16, y0, std::max(0.f, v.w - 32), kU },
-             btn ? CuRect{ std::max(0.f, (v.w - bw) / 2.f), y0 + kU + kPhGap, bw, kU } : CuRect{} };
+             win ? CuRect{ std::max(0.f, (v.w - kU) / 2.f), y0 + kU + kPhGap, kU, kU } : CuRect{},
+             win ? CuRect{ std::max(0.f, (v.w - bw) / 2.f), y0 + 2 * (kU + kPhGap), bw, kU } : CuRect{} };
 }
 
-int settingsItems() { return kSettingsItemCountBase + (qcApi() ? 2 : 0); }
+enum SettingsMenuId { SM_REEMBED_TRACK = 0, SM_REEMBED_TAB, SM_REOPEN_WIN, SM_DEFAULT_QC, SM_DEFAULT_LIST, SM_ALWAYS_ON_TOP };
+bool alwaysOnTopApi();
 
-const char* settingsItemLabel(int row)
+std::vector<int> settingsMenuIds()
 {
-    switch (row) {
-    case 0: return T("Re-embed after switching tracks", "切换轨道后回来时重新嵌入");
-    case 1: return T("Re-embed after switching Lower Zone tabs", "切换下区标签后回来时重新嵌入");
-    case 2: return T("Reopen Cubase window after closing embed", "关闭嵌入后恢复 Cubase 窗口");
-    case 3: return T("Default view: Quick Controls", "默认显示：快速控制");
-    case 4: return T("Default view: Parameter list", "默认显示：参数列表");
+    std::vector<int> ids{ SM_REEMBED_TRACK, SM_REEMBED_TAB, SM_REOPEN_WIN };
+    if (qcApi()) { ids.push_back(SM_DEFAULT_QC); ids.push_back(SM_DEFAULT_LIST); }
+    if (alwaysOnTopApi()) ids.push_back(SM_ALWAYS_ON_TOP);
+    return ids;
+}
+
+std::string settingsItemLabel(int id)
+{
+    switch (id) {
+    case SM_REEMBED_TRACK: return T("Re-embed after switching tracks", "切换轨道后回来时重新嵌入");
+    case SM_REEMBED_TAB:   return T("Re-embed after switching Lower Zone tabs", "切换下区标签后回来时重新嵌入");
+    case SM_REOPEN_WIN:    return T("Reopen Cubase window after closing embed", "关闭嵌入后恢复 Cubase 窗口");
+    case SM_DEFAULT_QC:    return T("Default view: Quick Controls", "默认显示：快速控制");
+    case SM_DEFAULT_LIST:  return T("Default view: Parameter list", "默认显示：参数列表");
+    case SM_ALWAYS_ON_TOP: return trCubase("Always on Top", "总在顶端");
     default: return "";
     }
 }
 
-bool settingsItemChecked(int row)
+bool settingsItemChecked(int id)
 {
-    switch (row) {
-    case 0: return S.reembedOnTrackSwitch;
-    case 1: return S.reembedOnTabSwitch;
-    case 2: return S.reopenCubaseWindow;
-    case 3: return S.defaultQc;
-    case 4: return !S.defaultQc;
+    switch (id) {
+    case SM_REEMBED_TRACK: return S.reembedOnTrackSwitch;
+    case SM_REEMBED_TAB:   return S.reembedOnTabSwitch;
+    case SM_REOPEN_WIN:    return S.reopenCubaseWindow;
+    case SM_DEFAULT_QC:    return S.defaultQc;
+    case SM_DEFAULT_LIST:  return !S.defaultQc;
+    case SM_ALWAYS_ON_TOP: return S.alwaysOnTop;
     default: return false;
     }
 }
 
 CuRect settingsMenuRect(const View& v)
 {
+    auto ids = settingsMenuIds();
     float mw = 220.f;
-    for (int i = 0; i < settingsItems(); ++i) {
-        float tw = v.canvas ? H->measureText(v.canvas, settingsItemLabel(i), CU_FONT_LABEL) : 180.f;
+    for (int id : ids) {
+        std::string lbl = settingsItemLabel(id);
+        float tw = v.canvas ? H->measureText(v.canvas, lbl.c_str(), CU_FONT_LABEL) : 180.f;
         mw = std::max(mw, 26.f + std::ceil(tw) + 16.f);
     }
     mw = std::min(mw, std::max(120.f, v.w - 4.f));
-    float mh = settingsItems() * kMenuRowH + 2.f * kMenuPadY;
+    float mh = (float)ids.size() * kMenuRowH + 2.f * kMenuPadY;
     float mx = std::max(2.f, v.w - mw);
     float my = kBarTop + kBarH + 2.f;
     return { mx, my, mw, mh };
@@ -1338,15 +1614,17 @@ int hitSettingsMenu(const View& v, CuPoint p)
     if (!v.settingsOpen) return -1;
     CuRect m = settingsMenuRect(v);
     if (!inside(m, p)) return -1;
+    auto ids = settingsMenuIds();
     int r = (int)((p.y - (m.y + kMenuPadY)) / kMenuRowH);
-    return (r >= 0 && r < settingsItems()) ? r : -1;
+    return (r >= 0 && r < (int)ids.size()) ? r : -1;
 }
 
 // The row header's right-click menu and the menu of a drawer slot (Cubase has no generic popup menu in the mod API: drawn like the
-// settings menu). A header has "Quick Controls" (ticked while the row's drawer is open) and "Delete row" (not on the last row); a
+// settings menu). A header has "Quick Controls" (ticked while the row's drawer is open), "Modulators below" (ticked while they are in a row
+// under the inserts; on a track with modulators) and "Delete row" (not on the last row); a
 // drawer slot has "Learn" (ticked while Cubase learns into it) and "Clear" (an assigned slot).
 void paintRowMenu(const View& v);
-enum { MI_QC = 1, MI_DELETE, MI_LEARN, MI_CLEAR };
+enum { MI_QC = 1, MI_DELETE, MI_LEARN, MI_CLEAR, MI_MOD_BELOW };
 struct MenuItem { std::string label; bool on = true, tick = false; int id = 0; };
 std::vector<MenuItem> rowMenuItems(bool slotMenu, int rowId, int slot)
 {
@@ -1359,6 +1637,7 @@ std::vector<MenuItem> rowMenuItems(bool slotMenu, int rowId, int slot)
         out.push_back({ T("Clear", "清除"), ok && r->qc[slot].assigned, false, MI_CLEAR });
     } else {
         if (tqcApi()) out.push_back({ trCubase("Quick Controls", "快速控制"), r != nullptr, r && r->qcOpen, MI_QC });
+        if (modUi() && r && rowHasModSlot(*r)) out.push_back({ T("Modulators below", "调制器放在下面"), true, r->modBelow, MI_MOD_BELOW });
         out.push_back({ T("Delete row", "删除行"), M.rows.size() > 1, false, MI_DELETE });   // the last row cannot be deleted
     }
     return out;
@@ -1659,10 +1938,18 @@ CuRect listRect(const CuRect& c)   // the rows' area inside that cell (3 above a
 // Parameter list overlay scrollbar at the list's right edge; card row h-scrollbar in its own 12 px row below the cards.
 CuRect listBar(const CuRect& lr) { return { lr.x + lr.w - kScrollW - 2, lr.y + 2, kScrollW, std::max(0.f, lr.h - 4) }; }
 CuRect listBarHit(const CuRect& lr) { return { lr.x + lr.w - kScrollW - 6, lr.y, kScrollW + 6, lr.h }; }
-CuRect hbarTrack(const View& v) { return { 0, v.h - kHBarH, viewWidth(v), kHBarH }; }
-CuRect hbarThumbTrack(const View& v)
+// With the modulators' divider the bar stands under the inserts' side only (the panel beside it scrolls its own cards).
+CuRect hbarTrack(const View& v, const Layout& L)
 {
-    CuRect b = hbarTrack(v);
+    float w = L.split ? L.aRight + rowsPad() : L.viewW;
+    return { 0, v.h - kHBarH, std::max(0.f, w), kHBarH };
+}
+bool hbarOn(const View& v, const Layout& L)
+{
+    return L.hasH && L.hmax > 0.5f && hbarTrack(v, L).w > 2 * kHArrowW;   // no room for a track: no bar
+}
+CuRect hbarThumbTrack(const CuRect& b)
+{
     return { b.x + kHArrowW, b.y + 2, std::max(0.f, b.w - 2 * kHArrowW), std::max(0.f, b.h - 4) };
 }
 // Thumb: track length * view / total (min 20), placed at pos / (total - view).
@@ -1673,16 +1960,30 @@ CuRect thumbRect(CuRect t, bool vertical, float view, float total, float pos)
     float at = (len - th) * std::clamp(pos / std::max(1.f, total - view), 0.f, 1.f);
     return vertical ? CuRect{ t.x, t.y + at, t.w, th } : CuRect{ t.x + at, t.y, th, t.h };
 }
+CuRect hbarThumb(const View& v, const Layout& L)
+{
+    CuRect b = hbarTrack(v, L);
+    return thumbRect(hbarThumbTrack(b), false, b.w, b.w + L.hmax, v.hscroll);
+}
 
 // ---- rows: headers, the add button, the vertical scrollbar ----------------------------------------------------------------
-CuRect headerRect(const Band& b) { return { 0, b.y, kHdrW, b.h + b.dh }; }
+CuRect headerRect(const Band& b) { return { rowsPad(), b.y, kHdrW, b.h + b.dh }; }
+// A row's frame: the band, its drawer and `rowsPad()` all round, across the canvas (the cards slide under its inner right edge).
+CuRect rowFrameRect(const Layout& L, const Band& b) { return { 0, b.y - rowsPad(), L.viewW, b.h + b.dh + 2 * rowsPad() }; }
+// Where the cards of a row stop on the right: inside the row's frame.
+float rowsRight(const Layout& L) { return L.viewW - rowsPad(); }
+float areaRight(const View& v, const Layout& L) { return L.viewW - areaPad(v); }
 CuRect headerCloseRect(const CuRect& h) { return { h.x + h.w - 6 - kHdrClose, h.y + 6, kHdrClose, kHdrClose }; }
 CuRect headerQcRect(const CuRect& h) { return { h.x + h.w - 6 - kHdrQcW, h.y + 26, kHdrQcW, kToolH }; }   // right of the row number
+float headerModY() { return 26 + (tqcApi() ? kToolH + 4 : 0.f); }   // under the QC button when there is one (an older core has none)
+CuRect headerModRect(const CuRect& h) { return { h.x + h.w - 6 - kHdrQcW, h.y + headerModY(), kHdrQcW, kToolH }; }   // the modulators below / beside the inserts
+bool headerHasMod(const Row& r, const CuRect& h) { return modUi() && rowHasModSlot(r) && h.h >= headerModY() + kToolH + 12; }
 
 // The header (and its close box, only while there is more than one row; its QC button) under `p`, as a Model::rows index.
-bool hitHeader(const View& v, CuPoint p, int& rowOut, bool& closeOut, bool* qcOut = nullptr)
+bool hitHeader(const View& v, CuPoint p, int& rowOut, bool& closeOut, bool* qcOut = nullptr, bool* modOut = nullptr)
 {
     if (qcOut) *qcOut = false;
+    if (modOut) *modOut = false;
     if (!rowsUi() || !ownsEmbeds(v) || p.y < kAreaTop) return false;
     Layout L = buildLayout(v);
     if (p.y >= kAreaTop + L.areaH || p.x >= L.viewW) return false;
@@ -1692,6 +1993,7 @@ bool hitHeader(const View& v, CuPoint p, int& rowOut, bool& closeOut, bool* qcOu
         rowOut = b.row;
         closeOut = M.rows.size() > 1 && inside(headerCloseRect(h), p);
         if (qcOut) *qcOut = !closeOut && tqcApi() && inside(headerQcRect(h), p);
+        if (modOut) *modOut = !closeOut && headerHasMod(M.rows[b.row], h) && inside(headerModRect(h), p);
         return true;
     }
     return false;
@@ -1726,6 +2028,8 @@ CuRect tileCell(const CuRect& c)
     return { c.x + kPad, y, c.w - 2 * kPad, std::max(0.f, c.y + c.h - kPad - y) };
 }
 
+const char* modDividerLabel() { return T("Modulators", "调制器"); }
+
 // ---- model helpers -------------------------------------------------------------------
 void updateDisplay(const Card& c, Param& p)
 {
@@ -1733,6 +2037,14 @@ void updateDisplay(const Card& c, Param& p)
     H->paramToString(c.insert, p.info.id, p.value, buf, sizeof buf);
     p.display = buf;
     if (p.info.units[0] && p.display.find(p.info.units) == std::string::npos) p.display += std::string(" ") + p.info.units;
+    p.valLoaded = true;
+}
+
+void ensureParamVal(const Card& c, Param& p)
+{
+    if (p.valLoaded) return;
+    p.value = H->paramGet(c.insert, p.info.id);
+    updateDisplay(c, p);
 }
 
 float measurePadded(CuCanvas c, const char* s, CuFontRole f)
@@ -1753,11 +2065,40 @@ float rowBodyW(CuCanvas c, const Param& p)
 
 void sizeCard(CuCanvas c, Card& card)
 {
-    if (M.fixedBodyW > 0) { card.bodyW = M.fixedBodyW; return; }
+    if (M.fixedBodyW > 0) { card.bodyW = M.fixedBodyW; card.sized = true; return; }
     float w = kBodyW;
-    if (c) for (const auto& p : card.params) {   // plug-ins can have thousands of parameters: stop at the cap
-        w = std::max(w, rowBodyW(c, p));
-        if (w >= kMaxBodyW) break;
+    if (c) {
+        // Check the longest parameter titles first: plug-ins with hundreds/thousands of parameters usually hit kMaxBodyW
+        // on the very first candidate instead of measuring hundreds of short rows with DirectWrite.
+        constexpr size_t kTopN = 16;
+        struct Cand { size_t len; size_t idx; };
+        Cand top[kTopN]{};
+        size_t nTop = 0;
+        for (size_t i = 0; i < card.params.size(); ++i) {
+            size_t len = std::strlen(card.params[i].info.title) + std::strlen(card.params[i].info.units);
+            if (nTop < kTopN) {
+                top[nTop++] = { len, i };
+            } else {
+                size_t minJ = 0;
+                for (size_t j = 1; j < kTopN; ++j) if (top[j].len < top[minJ].len) minJ = j;
+                if (len > top[minJ].len) top[minJ] = { len, i };
+            }
+        }
+        std::sort(top, top + nTop, [](const Cand& a, const Cand& b) { return a.len > b.len; });
+        for (size_t j = 0; j < nTop; ++j) {
+            auto& p = card.params[top[j].idx];
+            ensureParamVal(card, p);
+            w = std::max(w, rowBodyW(c, p));
+            if (w >= kMaxBodyW) break;
+        }
+        if (w < kMaxBodyW) {
+            for (auto& p : card.params) {   // plug-ins can have thousands of parameters: stop at the cap
+                ensureParamVal(card, p);
+                w = std::max(w, rowBodyW(c, p));
+                if (w >= kMaxBodyW) break;
+            }
+        }
+        card.sized = true;
     }
     card.bodyW = std::min(w, kMaxBodyW);
 }
@@ -1774,7 +2115,7 @@ bool growCardWidth(CuCanvas c, Card& card, const Param& p)
 bool paramDrag(const Drag& d)
 {
     return d.on && !d.hscroll && !d.vscroll && !d.embedVScroll && !d.rowsVScroll && !d.hbarPart && !d.embedVBarPart && !d.rowsVBarPart &&
-           !d.embedGrip && !d.tqc;
+           !d.embedGrip && !d.tqc && !d.divider;
 }
 
 void endDrag(View& v)
@@ -1789,6 +2130,7 @@ void endDrag(View& v)
         if (it != v.cv.end()) it->second.barUsed = nowMs();
     }
     if (v.drag.on && v.canvas) H->canvasCaptureMouse(v.canvas, 0);
+    if (v.drag.on && v.drag.divider) { saveSplitW(); v.syncDeferred = true; }   // where the divider was let go stays; the embeds are fitted again once it is let go
     if (v.drag.on && v.drag.embedGrip) v.syncDeferred = true;   // the zone follows the user's new size on release (timer)
     v.drag = {};
 }
@@ -1807,12 +2149,36 @@ void indexParams(Card& c)
     for (auto& p : c.extra) c.byId.emplace(p.info.id, &p);   // a QC slot may point at a parameter the list hides
 }
 
+void ensureCardParams(CuCanvas canvas, Card& c, bool wantSize)
+{
+    if (!c.paramsLoaded) {
+        int pc = H->paramCount(c.insert);
+        c.params.clear();
+        c.extra.clear();
+        c.params.reserve(pc);
+        for (int k = 0; k < pc; ++k) {
+            Param p;
+            if (H->paramInfo(c.insert, k, &p.info) != 0) continue;
+            bool unlisted = (p.info.flags & (kParamHidden | kParamProgramChange | kParamBypass)) != 0;
+            p.index = k;
+            p.readOnly = (p.info.flags & kParamReadOnly) != 0;
+            p.lower = lower(p.info.title);
+            (unlisted ? c.extra : c.params).push_back(std::move(p));
+        }
+        c.paramsLoaded = true;
+        indexParams(c);
+    }
+    if (wantSize && !c.sized && (canvas || M.fixedBodyW > 0)) sizeCard(canvas, c);
+}
+
 Param* findParam(CuInsert ins, uint32_t id, Card** cardOut = nullptr)
 {
     int ci = cardIndex(ins);
     if (ci < 0) return nullptr;
+    if (!M.cards[ci].paramsLoaded) ensureCardParams(nullptr, M.cards[ci], false);
     auto it = M.cards[ci].byId.find(id);
     if (it == M.cards[ci].byId.end()) return nullptr;
+    ensureParamVal(M.cards[ci], *it->second);
     if (cardOut) *cardOut = &M.cards[ci];
     return it->second;
 }
@@ -1964,6 +2330,7 @@ void placeDropdown(View& v, Dropdown& d, CuRect box)
 
 void openDropdown(View& v, Card& card, int slot, CuRect box)
 {
+    ensureCardParams(v.canvas, card, false);
     v.settingsOpen = false;
     closeConfirm(v);
     Dropdown d;
@@ -2140,15 +2507,105 @@ CuRect cutRect(CuRect vp, CuRect cut)
     return best;
 }
 
+// ---- Cubase's Modulators panels (0.13.0) ------------------------------------------------------------------------------------
+// The window's rows with modulators each show their track's panel (core trackModPanel, the row id names it) where the layout puts it, cut to
+// what shows of the rows; the toolbar's menu and an open dropdown / confirmation stay over it. A panel no row of the view shows any more closes.
+// A track the core refuses (not listed, ...) shows no modulators in that row until its track or the track list changes (M.panelRefused).
+// From the shutdown embed close on (Cubays stops: the core is tearing down), no panel is opened or moved any more.
+bool g_panelsOff = false;
+
+void closeModPanels(View& v, const char* why)
+{
+    auto open = std::move(v.panels);
+    v.panels.clear();
+    if (!CU_HOST_HAS_FN(H, trackModPanel)) return;
+    for (const auto& [id, t] : open) {
+        H->trackModPanel(H, id, t, v.canvas, nullptr, nullptr, 0);
+        H->log(H, CU_LOG_INFO, "row (id %d): Modulators panel of track %p closed (%s)", id, (void*)t, why);
+    }
+}
+
+void syncModPanels(View& v, const Layout* existingLay = nullptr)
+{
+    if (!CU_HOST_HAS_FN(H, trackModPanel)) return;
+    if (g_panelsOff) {
+        if (!v.panels.empty()) closeModPanels(v, "Cubays stops");
+        return;
+    }
+    if (v.deferHeavy && v.panels.empty()) return;   // first paint first; deferred postToUi opens the panels right after
+    struct Want { int id; CuTrack t; CuRect r, clip; };
+    std::vector<Want> want;
+    if (modUi() && v.isWindow && ownsEmbeds(v) && v.canvas && H->canvasVisible(v.canvas)) {
+        Layout localLay;
+        const Layout& lay = existingLay ? *existingLay : (localLay = buildLayout(v));
+        float visTop = kAreaTop, visBot = std::max(visTop, kAreaTop + lay.areaH);
+        CuRect menuR = topMenuRect(v);
+        for (const auto& pn : lay.panels) {
+            const Row& row = M.rows[pn.row];
+            float x0 = std::max(pn.x, pn.clipL), x1 = std::min(pn.x + pn.w, pn.clipR);
+            float y0 = std::max(pn.y, visTop), y1 = std::min(pn.y + pn.h, visBot);
+            for (CuRect over : { menuR, overlayRect(v) }) {       // what is drawn over the panel: it gives way as the embeds do
+                if (over.w <= 0.f || over.h <= 0.f || x1 <= x0 || y1 <= y0) continue;
+                CuRect cut = cutRect({ x0, y0, x1 - x0, y1 - y0 }, over);
+                x0 = cut.x; y0 = cut.y; x1 = cut.x + cut.w; y1 = cut.y + cut.h;
+            }
+            CuRect clip = (x1 > x0 + 0.5f && y1 > y0 + 0.5f) ? CuRect{ x0, y0, x1 - x0, y1 - y0 } : CuRect{ 0, 0, 0, 0 };
+            want.push_back({ row.id, row.track, { pn.x, pn.y, pn.w, pn.h }, clip });
+        }
+    }
+    bool refused = false;
+    for (const Want& w : want) {
+        int rc = H->trackModPanel(H, w.id, w.t, v.canvas, &w.r, &w.clip, 0);
+        if (!viewAlive(&v)) return;
+        if (rc < 0) {
+            H->log(H, CU_LOG_INFO, "row (id %d): no Modulators panel for track %p (the core refused it: %d); the row shows no modulators until its track or the track list changes",
+                   w.id, (void*)w.t, rc);
+            v.panels.erase(w.id);
+            M.panelRefused[w.id] = w.t;
+            refused = true;
+            continue;
+        }
+        if (auto it = v.panels.find(w.id); it == v.panels.end() || it->second != w.t)
+            H->log(H, CU_LOG_INFO, "row (id %d): Modulators panel of track %p shown (%.0f x %.0f)", w.id, (void*)w.t, w.r.w, w.r.h);
+        v.panels[w.id] = w.t;
+    }
+    for (auto it = v.panels.begin(); it != v.panels.end();) {
+        bool kept = std::any_of(want.begin(), want.end(), [&](const Want& w) { return w.id == it->first && w.t == it->second; });
+        if (kept) { ++it; continue; }
+        H->trackModPanel(H, it->first, it->second, v.canvas, nullptr, nullptr, 0);
+        H->log(H, CU_LOG_INFO, "row (id %d): Modulators panel of track %p closed (no row of this view shows it)", it->first, (void*)it->second);
+        it = v.panels.erase(it);
+    }
+    if (refused) {                    // the row loses its divider and panel at the next rebuild (the timer's)
+        M.dirty = true;
+        H->canvasInvalidate(v.canvas);
+    }
+}
+
+double qpcNowMs()
+{
+    static LARGE_INTEGER fq = [] { LARGE_INTEGER f{}; QueryPerformanceFrequency(&f); return f; }();
+    LARGE_INTEGER t{}; QueryPerformanceCounter(&t);
+    return (double)t.QuadPart * 1000.0 / (double)fq.QuadPart;
+}
+
 void syncEmbedBounds(View& v)
 {
-    if (!embedApi() || v.embeds.empty()) return;
-    Layout lay = buildLayout(v);
+    double t0 = qpcNowMs();
+    bool needLayout = !v.embeds.empty() || (modUi() && v.isWindow && ownsEmbeds(v) && !v.deferHeavy);
+    Layout lay;
+    if (needLayout) lay = buildLayout(v);
+    syncModPanels(v, needLayout ? &lay : nullptr);
+    double tMod = qpcNowMs() - t0;
+    if (!viewAlive(&v)) return;
+    if (!embedApi() || v.embeds.empty()) {
+        if (tMod >= 4.0) H->log(H, CU_LOG_INFO, "perf syncEmbedBounds: total=%.1fms modPanels=%.1fms (0 embeds)", tMod, tMod);
+        return;
+    }
     const auto& entries = lay.entries;
     // what shows of the card area: right of the row headers, above the horizontal scrollbar, left of the vertical one
     float visTop = kAreaTop;
     float visBot = std::max(visTop, kAreaTop + lay.areaH);
-    float visL = rowsInset(), visR = lay.viewW;
     CuRect menuR = topMenuRect(v);
 
     struct Op { CuEmbed h; CuRect vp; float sx, sy; };
@@ -2171,8 +2628,9 @@ void syncEmbedBounds(View& v)
         float pw = std::min(ec.plugW, re.plugViewW);
         float ph = re.plugViewH;
 
-        float vx0 = std::max(px0, visL);
-        float vx1 = std::min(px0 + pw, visR);
+        const float sideL = re.clipL, sideR = re.clipR;   // between the row headers and the divider, or the divider and the right edge
+        float vx0 = std::max(px0, sideL);
+        float vx1 = std::min(px0 + pw, sideR);
         float vy0 = std::max(py0, visTop);
         float vy1 = std::min(py0 + ph, visBot);
 
@@ -2196,7 +2654,7 @@ void syncEmbedBounds(View& v)
         if (modDrawerOn(ec)) {
             // Cubase's own view, in a child window: full card width under the top bar, cut to what shows (like the plug-in below it)
             CuRect dr{ cr.x + kPad, cr.y + kPad + kEmbedTopBarH, std::max(1.f, cr.w - 2 * kPad), kModDrawerH };
-            float dx0 = std::max(dr.x, visL), dx1 = std::min(dr.x + dr.w, visR);
+            float dx0 = std::max(dr.x, sideL), dx1 = std::min(dr.x + dr.w, sideR);
             float dy0 = std::max(dr.y, visTop), dy1 = std::min(dr.y + dr.h, visBot);
             if (menuR.w > 0.f && dx1 > menuR.x && dx0 < menuR.x + menuR.w && dy0 < menuR.y + menuR.h)
                 dy0 = std::max(dy0, menuR.y + menuR.h);
@@ -2209,7 +2667,10 @@ void syncEmbedBounds(View& v)
         }
     }
 
+    double tEmb0 = qpcNowMs();
     for (const auto& op : ops) H->embedSetBounds(op.h, op.vp, op.sx, op.sy);
+    double tEmb = qpcNowMs() - tEmb0;
+    double tDrw0 = qpcNowMs();
     for (const auto& dop : drawerOps) {
         if (!viewAlive(&v)) return;
         auto it = v.embeds.find(dop.ins);
@@ -2224,6 +2685,11 @@ void syncEmbedBounds(View& v)
             H->canvasInvalidate(v.canvas);
             return;
         }
+    }
+    double tTot = qpcNowMs() - t0;
+    if (tTot >= 4.0) {
+        H->log(H, CU_LOG_DEBUG, "perf syncEmbedBounds: total=%.1fms modPanels=%.1fms embeds=%.1fms (%zu) drawers=%.1fms (%zu)",
+               tTot, tMod, tEmb, ops.size(), qpcNowMs() - tDrw0, drawerOps.size());
     }
 }
 
@@ -2248,7 +2714,7 @@ float embedRoomNow(const View& v, float chrome)
     if (!zoneHeightApi()) return room;
     CuZoneHeightInfo zi{};
     if (H->zoneHeightInfo(v.canvas, &zi) != 0 || zi.currentCanvasHeight < 1.f) return room;
-    float h = std::max(kU + 2 * kPad, zi.currentCanvasHeight - kAreaTop - (hasHScrollbar(v) ? kHBarH : 0.f) - addBlockH());
+    float h = std::max(kU + 2 * kPad, zi.currentCanvasHeight - kAreaTop - (hasHScrollbar(v) ? kHBarH : 0.f) - addBlockH() - 2 * areaPad(v));
     return std::max(room, std::max(0.f, h - chrome));
 }
 
@@ -2294,7 +2760,7 @@ void fitEmbeds(View& v)
         auto it = v.embeds.find(ins);
         if (it == v.embeds.end() || !it->second.handle) continue;
         EmbedCard& ec = it->second;
-        float room = embedRoomNow(v, 2 * kPad + embedTopH(ec));
+        float room = embedRoomNow(v, 2 * kPad + 2 * kGroupPad + embedTopH(ec));
         float target = ec.userH;
         if (!v.isWindow && ec.scalable && ec.userH > room + 0.5f) target = std::max(ec.minH, room);   // the window never shrinks a plug-in
         if (std::fabs(ec.plugH - target) <= 0.5f) { ec.resizeFails = 0; continue; }
@@ -2352,7 +2818,7 @@ void fitEmbeds(View& v)
 void syncHeightRequests(View& v)
 {
     if (v.isWindow || !flexApi() || v.embeds.empty() || !H->canvasVisible(v.canvas)) return;   // the window is as big as the user drags it
-    float extraBase = kAreaTop + (hasHScrollbar(v) ? kHBarH : 0.f) + addBlockH();   // the add button sits under the row
+    float extraBase = kAreaTop + (hasHScrollbar(v) ? kHBarH : 0.f) + addBlockH() + 2 * areaPad(v);   // the add button sits under the row
     std::vector<CuInsert> all;
     for (auto& [ins, ec] : v.embeds)
         if (ec.handle && ec.userH > 1.f) all.push_back(ins);
@@ -2360,7 +2826,7 @@ void syncHeightRequests(View& v)
     for (CuInsert ins : all) {
         auto it = v.embeds.find(ins);
         if (it == v.embeds.end() || !it->second.handle) continue;
-        float extra = extraBase + 2 * kPad + embedTopH(it->second);
+        float extra = extraBase + 2 * kPad + 2 * kGroupPad + embedTopH(it->second);
         // A GUI that cannot resize is as high as it is, also when the core offered it more room than the user's size.
         float need = extra + (it->second.canResize ? it->second.userH : std::max(it->second.userH, it->second.plugH));
         float floor = it->second.scalable ? extra + it->second.minH : need;
@@ -2414,7 +2880,7 @@ bool syncEmbedsOnce(View& v)
     if (!viewAlive(&v)) return false;
     fitEmbeds(v);
     if (!viewAlive(&v)) return false;
-    v.hscroll = std::clamp(v.hscroll, 0.f, maxHScroll(v));
+    clampHScroll(v);
     v.vscroll = std::clamp(v.vscroll, 0.f, maxVScroll(v));
     syncEmbedBounds(v);
     return viewAlive(&v);
@@ -2503,20 +2969,22 @@ void onEmbedEvent(void* user, CuEmbed handle, CuEmbedEvent ev, const CuEmbedInfo
         forgetInsert(ownTrack, found);
         break;
     case CU_EMBED_CLOSED_PROJECT_CHANGED:
+        M.remembered.clear();
+        break;
     case CU_EMBED_CLOSED_SHUTDOWN:
         M.remembered.clear();
+        g_panelsOff = true;           // the re-sync below closes the view's panels, opens none
         break;
     case CU_EMBED_CLOSED_CANVAS_HIDDEN:
         // Leave tab (sub-tab or Lower Zone tab): keep remembered only if setting is ON.
         if (!S.reembedOnTabSwitch && !v->isWindow) forgetInsert(ownTrack, found);
         break;
-    case CU_EMBED_CLOSED_REPLACED:
     default:
         break;
     }
 
-    if (viewAlive(v)) {
-        v->hscroll = std::clamp(v->hscroll, 0.f, maxHScroll(*v));
+    if (viewAlive(v) && H->canvasVisible(v->canvas)) {
+        clampHScroll(*v);
         v->vscroll = std::clamp(v->vscroll, 0.f, maxVScroll(*v));
         syncEmbeds(*v);
         if (viewAlive(v)) H->canvasInvalidate(v->canvas);
@@ -2548,7 +3016,9 @@ bool openEmbed(View& v, CuInsert ins, bool fromReembed, bool savedWasOpen)
     d.user = &v;
 
     CuEmbedInfo info{};
+    double te0 = qpcNowMs();
     CuEmbed h = H->embedOpen(H, v.canvas, ins, &d, &info);
+    double teOpen = qpcNowMs() - te0;
     if (!h) {
         H->log(H, CU_LOG_INFO, "embedOpen failed or refused for '%s'", cardName.c_str());
         return false;
@@ -2618,7 +3088,11 @@ bool openEmbed(View& v, CuInsert ins, bool fromReembed, bool savedWasOpen)
     if (!viewAlive(&v) || !v.embeds.count(ins)) return false;
 
     // Request the Lower Zone height the GUI needs (pushed only if it does not fit), fit it, place the HWND.
+    double teSync0 = qpcNowMs();
     syncEmbeds(v);
+    double teSync = qpcNowMs() - teSync0;
+    H->log(H, CU_LOG_INFO, "perf openEmbed '%s': total=%.1fms embedOpen=%.1fms sync=%.1fms",
+           cardName.c_str(), qpcNowMs() - te0, teOpen, teSync);
     if (viewAlive(&v)) H->canvasInvalidate(v.canvas);
     return viewAlive(&v) && v.embeds.count(ins) != 0;
 }
@@ -2650,7 +3124,7 @@ void closeEmbedExplicit(View& v, CuInsert ins)
     if (ci >= 0 && editorApi()) M.cards[ci].editorShown = H->insertEditorShown(ins) != 0;
 
     if (viewAlive(&v)) {
-        v.hscroll = std::clamp(v.hscroll, 0.f, maxHScroll(v));
+        clampHScroll(v);
         v.vscroll = std::clamp(v.vscroll, 0.f, maxVScroll(v));
         syncEmbeds(v);
         if (viewAlive(&v)) H->canvasInvalidate(v.canvas);
@@ -2788,6 +3262,8 @@ bool windowApi()
            CU_HOST_HAS_FN(H, floatWindowSetTitle) && CU_HOST_HAS_FN(H, floatWindowCanvas) && CU_HOST_HAS_FN(H, canvasFloatWindow);
 }
 
+bool alwaysOnTopApi() { return windowApi() && CU_HOST_HAS_FN(H, floatWindowSetAlwaysOnTop); }
+
 // "Insert Rack - <track name>": the track of the selected row (the one that follows Cubase's selection).
 std::string windowTitle() { return followName().empty() ? std::string("Insert Rack") : "Insert Rack - " + followName(); }
 
@@ -2818,6 +3294,9 @@ void requestOpenWindow(CuCanvas owner)
 {
     if (!windowApi()) { H->log(H, CU_LOG_INFO, "open in window: window not available (this core has no window API)"); return; }
     if (g_win || windowOpen() || g_dying) return;
+    double t0 = qpcNowMs();
+    loadSettings();
+    double tSet = qpcNowMs() - t0;
     CuFloatWindowDesc fd{};
     fd.structSize = sizeof(fd);
     g_winTitle = windowTitle();
@@ -2829,28 +3308,149 @@ void requestOpenWindow(CuCanvas owner)
     fd.flags = CU_FLOATWIN_EDITOR;
     fd.canvas = &g_cls;
     fd.rectKey = "window";
+    double tCr0 = qpcNowMs();
     CuFloatWindow w = H->floatWindowCreate(H, owner, &fd);
+    double tCr = qpcNowMs() - tCr0;
     if (!w) { H->log(H, CU_LOG_WARN, "open in window: the core did not create the window"); return; }
     g_win = w;
-    H->log(H, CU_LOG_INFO, "window: opened (%s)", g_winTitle.c_str());
+    double tAot0 = qpcNowMs();
+    if (alwaysOnTopApi()) H->floatWindowSetAlwaysOnTop(w, S.alwaysOnTop ? 1 : 0);
+    double tAot = qpcNowMs() - tAot0;
+    H->log(H, CU_LOG_INFO, "window: opened (%s, alwaysOnTop=%s)", g_winTitle.c_str(), S.alwaysOnTop ? "on" : "off");
+    double tSh0 = qpcNowMs();
     H->floatWindowShow(w, 1);
+    double tSh = qpcNowMs() - tSh0;
+    double tOwn0 = qpcNowMs();
     applyOwnership();
+    double tOwn = qpcNowMs() - tOwn0;
+    H->log(H, CU_LOG_INFO, "perf openWindow: total=%.1fms settings=%.1fms create=%.1fms aot=%.1fms show=%.1fms own=%.1fms",
+           qpcNowMs() - t0, tSet, tCr, tAot, tSh, tOwn);
 }
 
 void requestCloseWindow()
 {
     if (!g_win || !windowApi()) return;
+    double t0 = qpcNowMs();
     CuFloatWindow w = g_win;
     H->log(H, CU_LOG_INFO, "window: closed from the Lower Zone");
     H->floatWindowDestroy(w);           // the window canvas's `destroyed` runs inside
+    double tDes = qpcNowMs() - t0;
     g_win = nullptr;
+    double tOwn0 = qpcNowMs();
     if (!g_dying) applyOwnership();
+    H->log(H, CU_LOG_INFO, "perf closeWindow: total=%.1fms destroy=%.1fms own=%.1fms", qpcNowMs() - t0, tDes, qpcNowMs() - tOwn0);
 }
 
 // ---- embed ownership: who holds the embeds; the other views show a placeholder ------------------------------------
 // Puts every view in the state wantsOwnership() asks for. The embeds of the view that stops being the owner close first
 // (their entries in M.remembered stay), then the new owner opens the remembered ones: a plug-in never has two GUIs.
 bool g_rowsUiBuilt = false;         // the model was last built for the window (all rows) or for the Lower Zone (the following row)
+// Opens at most one pending remembered embed on `v` (returning true if more remain to open), so a newly
+// opened window or Lower Zone handover paints immediately and each embed appears without blocking the rest.
+// Opens at most one pending remembered embed on `v` in left-to-right card order (returning true if more remain),
+// so the leftmost / on-screen plug-in opens first and WM_PAINT + embed::tick run between plug-ins.
+bool hasPendingReembed(const View& v);
+bool reembedOneStep(View& v)
+{
+    if (!embedApi() || !v.canvas || !H->canvasVisible(v.canvas) || !ownsEmbeds(v)) return false;
+    struct Cand { int ci; CuTrack track; RememberedEmbed rec; };
+    std::vector<Cand> cands;
+    for (CuTrack track : shownTracks()) {
+        auto it = M.remembered.find(track);
+        if (it == M.remembered.end() || it->second.empty()) continue;
+        for (const auto& r : it->second) {
+            int ci = cardIndex(r.insert);
+            if (r.waitsEnable || ci < 0) continue;
+            if (v.embeds.count(r.insert) || v.heavyTried.count(r.insert)) continue;
+            if (!H->insertEditController(r.insert)) continue;
+            cands.push_back({ ci, track, r });
+        }
+    }
+    if (cands.empty()) return false;
+    std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.ci < b.ci; });
+    const Cand& pick = cands[0];
+    v.heavyTried.insert(pick.rec.insert);
+    bool ok = openEmbed(v, pick.rec.insert, /*fromReembed=*/true, pick.rec.cubaseWindowWasOpen);
+    if (!viewAlive(&v) || !trackShown(pick.track) || !H->canvasVisible(v.canvas)) return false;
+    if (ok) {
+        auto eit = v.embeds.find(pick.rec.insert);
+        if (eit != v.embeds.end()) {
+            auto rit = M.remembered.find(pick.track);
+            if (rit != M.remembered.end()) {
+                for (auto& rr : rit->second) {
+                    if (rr.insert == pick.rec.insert) {
+                        rr.lost = false;
+                        rr.cubaseWindowWasOpen = eit->second.cubaseWindowWasOpen;
+                        rr.userW = eit->second.userW;
+                        rr.userH = eit->second.userH;
+                        break;
+                    }
+                }
+            }
+        } else {
+            forgetInsert(pick.track, pick.rec.insert);
+        }
+    } else if (CU_HOST_HAS_FN(H, insertEmbedded) && H->insertEmbedded(pick.rec.insert) == 1 && !v.embeds.count(pick.rec.insert)) {
+        auto rit = M.remembered.find(pick.track);
+        if (rit != M.remembered.end())
+            for (auto& rr : rit->second) if (rr.insert == pick.rec.insert) rr.lost = true;
+        H->log(H, CU_LOG_INFO, "re-embed waits: ins=%p is still held by the core (embedOpen refused), kept until it is free",
+               (void*)pick.rec.insert);
+    } else {
+        forgetInsert(pick.track, pick.rec.insert);
+        H->log(H, CU_LOG_INFO, "re-embed skipped: ins=%p could not be embedded again (embedOpen refused or failed)",
+               (void*)pick.rec.insert);
+    }
+    return hasPendingReembed(v);
+}
+
+bool hasPendingReembed(const View& v)
+{
+    if (!embedApi()) return false;
+    for (CuTrack track : shownTracks()) {
+        auto it = M.remembered.find(track);
+        if (it == M.remembered.end()) continue;
+        for (const auto& r : it->second) {
+            if (r.waitsEnable || cardIndex(r.insert) < 0) continue;
+            if (v.embeds.count(r.insert) || v.heavyTried.count(r.insert)) continue;
+            if (H->insertEditController(r.insert)) return true;
+        }
+    }
+    return false;
+}
+
+void scheduleHeavyChildren(View& v)
+{
+    if (!v.canvas || g_dying) return;
+    v.heavyPending = true;
+    // Window open already flushed its first frame via UpdateWindow in floatWindowShow: open the Modulators panel
+    // immediately via postToUi, then let timer() (which runs after WM_PAINT) step through any embeds one by one.
+    // Lower Zone handovers skip postToUi so WM_PAINT paints the cards first before timer() opens embeds.
+    if (!v.isWindow || v.heavyPosted) return;
+    v.heavyPosted = true;
+    CuCanvas target = v.canvas;
+    H->postToUi(H, [](void* p) {
+        if (g_dying) return;
+        CuCanvas cv = static_cast<CuCanvas>(p);
+        View* vw = nullptr;
+        for (View* cand : g_views) if (cand && cand->canvas == cv) { vw = cand; break; }
+        if (!vw) return;
+        vw->heavyPosted = false;
+        vw->deferHeavy = false;
+        if (!vw->owner || !H->canvasVisible(vw->canvas)) return;
+        if (vw->isWindow && modUi()) {
+            syncModPanels(*vw);
+            if (!viewAlive(vw)) return;
+        }
+        if (!hasPendingReembed(*vw)) {
+            vw->heavyPending = false;
+            vw->heavyTried.clear();
+            syncEmbeds(*vw);
+        }
+        if (viewAlive(vw)) H->canvasInvalidate(vw->canvas);
+    }, target);
+}
+
 void applyOwnership()
 {
     bool any = false;
@@ -2859,6 +3459,15 @@ void applyOwnership()
         if (want == v.owner) return;
         any = true;
         v.owner = want;
+        if (want) {
+            v.deferHeavy = true;
+            v.heavyPending = false;
+            v.heavyTried.clear();
+        } else {
+            v.deferHeavy = false;
+            v.heavyPending = false;
+            v.heavyTried.clear();
+        }
         H->log(H, CU_LOG_INFO, "embed owner: view %p %s (%s; project: %s)", (void*)&v,
                want ? "is the owner now (cards and embeds)" : "is not the owner any more (placeholder)",
                v.isWindow ? "window" : "Lower Zone",
@@ -2878,10 +3487,10 @@ void applyOwnership()
         v.hoverEmbedBtn = EBTN_NONE;
         v.hoverEmbedVBar = VBAR_NONE;
         v.hoverHBar = HBAR_NONE;
-        v.hoverWindowBtn = v.hoverPlaceholderBtn = false;
+        v.hoverWindowBtn = v.hoverPlaceholderBtn = v.hoverPlaceholderIcon = false;
         v.hoverHdr = -1; v.hoverHdrClose = false; v.hoverAdd = false; v.hoverRowsVBar = VBAR_NONE;
         if (tooltipApi()) H->canvasSetTooltip(v.canvas, nullptr, nullptr);
-        if (!want) closeAllEmbedsSilent(v);
+        if (!want) { closeAllEmbedsSilent(v); closeModPanels(v, "the view no longer shows the rows"); }
         H->canvasInvalidate(v.canvas);
     });
     if (rowsUi() != g_rowsUiBuilt) {
@@ -2895,9 +3504,14 @@ void applyOwnership()
         rebuildModel(modelCanvas(), /*allowEmbedSync=*/true);
     }
     if (!any) return;
-    forEachView([](View& v) {
+    forEachView([&](View& v) {
         if (!v.owner) return;
-        v.hscroll = std::clamp(v.hscroll, 0.f, maxHScroll(v));
+        clampHScroll(v);
+        if (v.deferHeavy) {
+            if (H->canvasVisible(v.canvas)) scheduleHeavyChildren(v);
+            H->canvasInvalidate(v.canvas);
+            return;
+        }
         if (embedApi() && H->canvasVisible(v.canvas)) reembedRemembered(v);
         if (!viewAlive(&v)) return;
         syncEmbeds(v);
@@ -2919,7 +3533,7 @@ void settleFolds(View& v)
     if (!viewAlive(&v)) return;
     if (ownsEmbeds(v) && embedApi() && H->canvasVisible(v.canvas)) reembedRemembered(v);
     if (!viewAlive(&v)) return;
-    v.hscroll = std::clamp(v.hscroll, 0.f, maxHScroll(v));
+    clampHScroll(v);
     v.hoverItem = v.hoverRow = -1;
     v.hoverBtn = 0;
     v.hoverQcIns = nullptr;
@@ -2935,6 +3549,8 @@ void setFolded(CuInsert ins, bool folded)
     if (!track) return;
     M.folded[track][ins] = folded;
     if (folded) setLearn(ins, false, "the card was folded");
+    else if (int ci = cardIndex(ins); ci >= 0)
+        ensureCardParams(modelCanvas(), M.cards[ci], /*wantSize=*/true);
     H->log(H, CU_LOG_INFO, "card %p %s", (void*)ins, folded ? "folded" : "unfolded");
     forEachView([](View& v) { settleFolds(v); });
 }
@@ -2947,8 +3563,10 @@ void applyFoldDefault()
     if (g_foldDefaultApplied == S.startFolded) return;
     g_foldDefaultApplied = S.startFolded;
     H->log(H, CU_LOG_INFO, "cards start %s", S.startFolded ? "folded" : "unfolded");
-    for (const auto& c : M.cards)
+    for (auto& c : M.cards) {
         if (isFolded(c)) setLearn(c.insert, false, "the card was folded");
+        else ensureCardParams(modelCanvas(), c, /*wantSize=*/true);
+    }
     forEachView([](View& v) { settleFolds(v); });
 }
 
@@ -2972,6 +3590,17 @@ void bringBack()
 {
     requestCloseWindow();
     applyOwnership();
+}
+
+// The placeholder's window icon (shown only while the window is open): brings the window to the front (restored when minimised;
+// the core takes it to the front only while Cubase has the foreground, i.e. after the user's click).
+void placeholderIconClick(View&)
+{
+    if (!windowOpen()) return;
+    if (g_win && windowApi()) {
+        H->log(H, CU_LOG_INFO, "window: brought to the front from the Lower Zone placeholder");
+        H->floatWindowShow(g_win, 1);
+    }
 }
 
 // The key command "Open / close window" (mod.json `commands`): the window opens, or goes back to the Lower Zone when it is open (the
@@ -3018,6 +3647,11 @@ void onCanvasVis(void*, CuCanvas c, int visible)
     v->w = b.w; v->h = b.h;
     if (M.dirty || M.needsMeasure) rebuildModel(c, /*allowEmbedSync=*/false);
     if (!viewAlive(v)) return;
+    if (v->deferHeavy) {
+        scheduleHeavyChildren(*v);
+        if (viewAlive(v)) H->canvasInvalidate(c);
+        return;
+    }
     if (S.reembedOnTabSwitch || v->isWindow) reembedRemembered(*v);
     if (!viewAlive(v)) return;
     syncEmbeds(*v);
@@ -3081,6 +3715,8 @@ void rebuildModel(CuCanvas canvas, bool allowEmbedSync)
         M.dirty = true;
         return;
     }
+    double tRm0 = qpcNowMs(), tParams = 0, tQc = 0, tViews = 0;
+    int totalParams = 0;
     M.rebuilding = true;
     struct RebuildGuard { bool& f; ~RebuildGuard() { f = false; } } rguard{ M.rebuilding };
 
@@ -3090,14 +3726,20 @@ void rebuildModel(CuCanvas canvas, bool allowEmbedSync)
     }
     for (int pass = 0; pass < 2; ++pass) {
         M.dirty = false;                       // first: events raised while rebuilding re-arm it
-        M.needsMeasure = (canvas == nullptr);
+        M.needsMeasure = false;
         g_hiddenIns.clear();
         reconcileRows();
+        // Reuse loaded parameter metadata & measured widths of cards that are still in the rack.
+        std::unordered_map<CuInsert, Card> prevCards;
+        prevCards.reserve(M.cards.size());
+        for (auto& old : M.cards)
+            if (old.insert && old.paramsLoaded) prevCards.emplace(old.insert, std::move(old));
         std::vector<Card> newCards;
         std::vector<Item> newItems;
         char buf[256];
         for (int ri = 0; ri < (int)M.rows.size(); ++ri) {
             Row& row = M.rows[ri];
+            row.qcDefaultsKnown = false;       // track inserts / instrument may have changed
             CuTrack t = row.track;
             row.trackName.clear();
             row.hasColor = false;
@@ -3129,6 +3771,11 @@ void rebuildModel(CuCanvas canvas, bool allowEmbedSync)
                 if (run >= 0 && add) newItems.push_back({ -1, ri, run, i - 1, false });
                 run = -1;
                 Card c;
+                if (auto pit = prevCards.find(ins); pit != prevCards.end() &&
+                    H->paramCount(ins) == (int)(pit->second.params.size() + pit->second.extra.size())) {
+                    c = std::move(pit->second);
+                    prevCards.erase(pit);
+                }
                 c.insert = ins;
                 c.track = t;
                 c.row = ri;
@@ -3140,30 +3787,34 @@ void rebuildModel(CuCanvas canvas, bool allowEmbedSync)
                 c.active = H->insertActive(ins) != 0;
                 c.bypassed = H->insertBypassed(ins) != 0;
                 c.editorShown = editorApi() && H->insertEditorShown(ins) != 0;
-                int pc = H->paramCount(ins);
-                for (int k = 0; k < pc; ++k) {
-                    Param p;
-                    if (H->paramInfo(ins, k, &p.info) != 0) continue;
-                    bool unlisted = (p.info.flags & (kParamHidden | kParamProgramChange | kParamBypass)) != 0;
-                    p.index = k;
-                    p.readOnly = (p.info.flags & kParamReadOnly) != 0;
-                    p.lower = lower(p.info.title);
-                    p.value = H->paramGet(ins, p.info.id);
-                    updateDisplay(c, p);
-                    (unlisted ? c.extra : c.params).push_back(std::move(p));
-                }
+                double tp0 = qpcNowMs();
                 readQc(c);
-                sizeCard(canvas, c);
+                double tp1 = qpcNowMs();
+                // Load parameter list & measure width only for unfolded cards (folded strips have fixed kFoldW width).
+                if (!isFolded(c)) {
+                    ensureCardParams(canvas, c, /*wantSize=*/true);
+                    totalParams += (int)(c.params.size() + c.extra.size());
+                    if (!c.sized && !canvas && M.fixedBodyW <= 0) M.needsMeasure = true;
+                }
+                double tp2 = qpcNowMs();
+                tQc += tp1 - tp0; tParams += tp2 - tp1;
                 newCards.push_back(std::move(c));
-                indexParams(newCards.back());
+                if (newCards.back().paramsLoaded) indexParams(newCards.back());
             }
             if (run >= 0 && add) newItems.push_back({ -1, ri, run, n - 1, true });
+            if (t && row.enabled && modUi() && H->modulatorCount(t) > 0) {   // the modulators: the divider and Cubase's panel (a track without them shows neither)
+                auto rf = M.panelRefused.find(row.id);
+                if (rf == M.panelRefused.end() || rf->second != t) {
+                    newItems.push_back({ -1, ri, 0, 0, false, IK_MOD_DIV });
+                    newItems.push_back({ -1, ri, 0, 0, false, IK_MOD_PANEL });
+                }
+            }
             row.nItems = (int)newItems.size() - row.firstItem;
             row.nCards = (int)newCards.size() - row.firstCard;
             if (row.qcOpen && rowsUi()) readTrackQc(row);
         }
         M.cards = std::move(newCards);
-        for (auto& c : M.cards) indexParams(c);    // the vectors moved: the pointers are made again
+        for (auto& c : M.cards) if (c.paramsLoaded) indexParams(c);    // the vectors moved: the pointers are made again
         M.items = std::move(newItems);
         if (!M.dirty) break;
     }
@@ -3175,6 +3826,10 @@ void rebuildModel(CuCanvas canvas, bool allowEmbedSync)
     for (auto it = M.selected.begin(); it != M.selected.end();) it = !insertKnown(*it) ? M.selected.erase(it) : std::next(it);
     if (M.selAnchor && !insertKnown(M.selAnchor)) M.selAnchor = nullptr;
     for (auto it = M.modOpen.begin(); it != M.modOpen.end();) it = !insertKnown(*it) ? M.modOpen.erase(it) : std::next(it);
+    for (auto it = M.panelRefused.begin(); it != M.panelRefused.end();) {   // a row that went or shows another track is asked again
+        int ri = rowIndexOfId(it->first);
+        it = ri < 0 || M.rows[ri].track != it->second ? M.panelRefused.erase(it) : std::next(it);
+    }
 
     // Prune remembered entries on the shown tracks whose insert no longer exists.
     for (CuTrack t : shownTracks()) {
@@ -3199,11 +3854,12 @@ void rebuildModel(CuCanvas canvas, bool allowEmbedSync)
         }
         auto fit = M.folded.find(t);
         if (fit != M.folded.end()) {
-            for (auto it = fit->second.begin(); it != fit->second.end();) it = cardIndex(it->first) < 0 ? fit->second.erase(it) : std::next(it);
+            for (auto it = fit->second.begin(); it != fit->second.end();) it = !insertKnown(it->first) ? fit->second.erase(it) : std::next(it);
             if (fit->second.empty()) M.folded.erase(fit);
         }
     }
 
+    double tv0 = qpcNowMs();
     // Views: drop state for plugins that are gone, close edits/embeds whose plugin vanished.
     forEachView([allowEmbedSync](View& v) {
         if (v.dd.open && cardIndex(v.dd.ins) < 0) closeDropdown(v);
@@ -3231,7 +3887,7 @@ void rebuildModel(CuCanvas canvas, bool allowEmbedSync)
         }
         refreshAllEmbedTopbars(v);
         if (!viewAlive(&v)) return;
-        if (v.drag.on && !v.drag.hscroll && !v.drag.hbarPart && !v.drag.rowsVScroll && !v.drag.rowsVBarPart && !v.drag.tqc &&
+        if (v.drag.on && !v.drag.hscroll && !v.drag.hbarPart && !v.drag.divider && !v.drag.rowsVScroll && !v.drag.rowsVBarPart && !v.drag.tqc &&
             cardIndex(v.drag.insert) < 0)
             endDrag(v);
         if (v.drag.on && v.drag.tqc && !trackShown(v.drag.tqcTrack)) endDrag(v);   // its row went or shows another track
@@ -3245,14 +3901,20 @@ void rebuildModel(CuCanvas canvas, bool allowEmbedSync)
         v.hoverEmbed = nullptr;
         v.hoverEmbedBtn = EBTN_NONE;
         v.hoverEmbedVBar = VBAR_NONE;
-        v.hscroll = std::clamp(v.hscroll, 0.f, maxHScroll(v));   // the rows may have shrunk
+        clampHScroll(v);   // the rows may have shrunk
         v.vscroll = std::clamp(v.vscroll, 0.f, maxVScroll(v));
         if (allowEmbedSync) syncEmbeds(v);
-        else if (!v.embeds.empty()) scheduleEmbedSync(v);
+        else if (!v.embeds.empty() || !v.panels.empty()) scheduleEmbedSync(v);   // the panels move with the layout too
         if (viewAlive(&v) && v.mouseIn && !v.drag.on) updateHover(v, v.lastPos);  // indices changed: re-hit
     });
+    tViews = qpcNowMs() - tv0;
     updateWindowTitle();
     invalidateAll();
+    double tRmTot = qpcNowMs() - tRm0;
+    if (tRmTot >= 2.0) {
+        H->log(H, CU_LOG_INFO, "perf rebuildModel: total=%.1fms rows=%zu cards=%zu params=%d (params+size=%.1fms qc=%.1fms views=%.1fms)",
+               tRmTot, M.rows.size(), M.cards.size(), totalParams, tParams, tQc, tViews);
+    }
 }
 
 // "+ add row": a new row under the last one shows the selected track and takes over the following of the selection.
@@ -3302,6 +3964,26 @@ void setTqcOpen(int ri, bool open, const char* why)
     invalidateAll();
 }
 
+// The row's modulators in a row under its inserts (the Mod button, the row menu) or beside them behind the divider. The choice is the one
+// new rows and the next session start with (S.modBelow, kept in the mod's settings).
+void setModBelow(int ri, bool below, const char* why)
+{
+    if (ri < 0 || ri >= (int)M.rows.size() || !modApi()) return;
+    Row& r = M.rows[ri];
+    if (r.modBelow == below) return;
+    r.modBelow = below;
+    S.modBelow = below;
+    saveBoolSetting(kSetModBelow, below);
+    H->log(H, CU_LOG_INFO, "row %d (track %p): modulators %s the inserts (%s)", ri + 1, (void*)r.track, below ? "below" : "beside", why);
+    forEachView([](View& v) {
+        clampHScroll(v);
+        v.vscroll = std::clamp(v.vscroll, 0.f, maxVScroll(v));
+        if (!v.embeds.empty()) syncEmbeds(v);
+        else syncEmbedBounds(v);
+    });
+    invalidateAll();
+}
+
 // Cubase's own learn on the row's track (what the Inspector's Learn does): on into `slot` (moved there when it is on), or off (slot < 0).
 // A touched parameter of the track (an insert's GUI, a card's knob, the channel) is assigned to the learning slot by Cubase.
 void tqcLearn(Row& r, int slot, const char* why)
@@ -3330,6 +4012,22 @@ void tqcClear(Row& r, int slot)
     else H->log(H, rc == 0 ? CU_LOG_INFO : CU_LOG_WARN, "track QC slot %d cleared: track %p: %d", slot + 1, (void*)r.track, rc);
     for (Row& o : M.rows)                  // another row may show the same track
         if (o.track == r.track && o.qcOpen) readTrackQc(o);
+    invalidateAll();
+}
+
+// The Inspector header's Read all / Write all of the row's track, and "Get Default QCs from Plug-in": Cubase's own values, so the
+// Inspector's buttons follow at once and the other rows of the same track are read again. Write all on turns Read all on with it; off
+// leaves it, as in the Inspector. Nothing is asked: neither has a dialog in Cubase.
+void tqcHeaderSet(Row& r, const char* name, int32_t value, const char* why)
+{
+    if (!tqcHeaderApi() || !r.track || !r.qcOk) return;
+    int32_t v = value;
+    int rc = H->trackQcHeader(r.track, name, 1, &v);
+    H->log(H, rc == 0 ? CU_LOG_INFO : CU_LOG_WARN, "track QC header %s = %d: row (id %d), track %p (%s): %d (reads %d)", name, (int)value, r.id,
+           (void*)r.track, why, rc, rc == 0 ? (int)v : -1);
+    bool global = strcmp(name, "QCActive") == 0;      // one value for every track: every open drawer reads it again
+    for (Row& o : M.rows)                  // another row may show the same track
+        if ((global || o.track == r.track) && o.qcOpen) readTrackQc(o);
     invalidateAll();
 }
 
@@ -3366,11 +4064,12 @@ void tqcStartEdit(View& v, int ri, int slot, CuPoint pos)
            r.qc[slot].normalized);
 }
 
-// One step of a slot's value (Ctrl + wheel): a gesture of its own.
+// One step of a slot's value (Ctrl + wheel): selects the slot (matching click/drag) and runs a gesture of its own.
 void tqcStep(Row& r, int slot, double delta)
 {
     if (!r.qcOk || slot < 0 || slot >= CU_QC_SLOTS || !r.qc[slot].assigned || !r.track) return;
     if ((r.qcFlags & CU_TRACK_QC_FLAG_LEARNING) && tqcLearnApi()) tqcLearn(r, -1, "an edit on the drawer");
+    r.qcSel = slot;
     if (H->trackQcEdit(r.track, slot, CU_QC_EDIT_BEGIN, 0) != 0) return;
     H->trackQcEdit(r.track, slot, CU_QC_EDIT_PERFORM, std::clamp(r.qc[slot].normalized + delta, 0.0, 1.0));
     H->trackQcEdit(r.track, slot, CU_QC_EDIT_END, 0);
@@ -3382,7 +4081,8 @@ void onEvent(void*, CuEvent ev)
 {
     if (ev == CU_EVENT_SHUTDOWN) {
         g_dying = true;
-        forEachView([](View& v) { endDrag(v); closeAllEmbedsSilent(v); });
+        g_panelsOff = true;
+        forEachView([](View& v) { endDrag(v); closeAllEmbedsSilent(v); closeModPanels(v, "Cubase is shutting down"); });
         M.cards.clear();
         M.items.clear();
         for (Row& r : M.rows) { r.nItems = r.nCards = 0; r.watched = false; r.track = nullptr; }   // the core drops the watches itself
@@ -3390,14 +4090,17 @@ void onEvent(void*, CuEvent ev)
         M.folded.clear();
         M.selected.clear();
         M.selAnchor = nullptr;
+        M.panelRefused.clear();
         return;
     }
     if (ev == CU_EVENT_PROJECT_CHANGED) {
-        forEachView([](View& v) { endDrag(v); closeAllEmbedsSilent(v); v.vscroll = 0; });
+        double tp0 = qpcNowMs();
+        forEachView([](View& v) { endDrag(v); closeAllEmbedsSilent(v); closeModPanels(v, "the project changed"); v.vscroll = 0; });
         M.remembered.clear();
         M.folded.clear();
         M.selected.clear();
         M.selAnchor = nullptr;
+        M.panelRefused.clear();
         // One row again (rows are not kept across projects); the core ended every watch with the project.
         M.rows.clear();
         Row r;
@@ -3408,6 +4111,7 @@ void onEvent(void*, CuEvent ev)
         applyOwnership();               // the active project's Lower Zone view owns now
         CuCanvas c = modelCanvas();
         rebuildModel(c, /*allowEmbedSync=*/true);
+        H->log(H, CU_LOG_INFO, "perf PROJECT_CHANGED: total=%.1fms", qpcNowMs() - tp0);
         return;
     }
     if (ev == CU_EVENT_ACTIVE_TRACK_CHANGED) {
@@ -3446,8 +4150,10 @@ void onEvent(void*, CuEvent ev)
     }
     if (ev == CU_EVENT_TRACK_QC_CHANGED) {      // an assignment or Cubase's learn changed on a track: the open drawers read again
         bool any = false;
-        for (Row& r : M.rows)
+        for (Row& r : M.rows) {
+            r.qcDefaultsKnown = false;
             if (r.qcOpen && rowsUi() && readTrackQc(r)) any = true;
+        }
         if (any) invalidateAll();
         return;
     }
@@ -3459,7 +4165,15 @@ void onEvent(void*, CuEvent ev)
         invalidateAll();
         return;
     }
+    if (ev == CU_EVENT_MOD_PANEL_CLOSED) {      // Cubase closed a panel of ours (its track went or was disabled, its own pin or track picker, ...):
+        forEachView([](View& v) {               // laid out again, each row's panel opens anew where it can (a refused track drops its row's)
+            syncModPanels(v);
+            if (viewAlive(&v)) H->canvasInvalidate(v.canvas);
+        });
+        return;
+    }
     // CU_EVENT_INSERTS_CHANGED, CU_EVENT_TRACKS_CHANGED (a rename, a colour, disabled / enabled, deleted; the rows are read again)
+    if (ev == CU_EVENT_TRACKS_CHANGED) M.panelRefused.clear();   // a track the core refused a panel for may be listed now (a folder opened, ...)
     CuCanvas c = modelCanvas();
     rebuildModel(c, /*allowEmbedSync=*/true);
     // An embed the core closed because its insert moved slots or was unloaded comes back with it.
@@ -3471,7 +4185,8 @@ void onEvent(void*, CuEvent ev)
 // Filter + clamp for one card in one view (cheap; done on demand).
 CardView& cardView(View& v, int ci)
 {
-    const Card& card = M.cards[ci];
+    Card& card = M.cards[ci];
+    ensureCardParams(v.canvas, card, /*wantSize=*/true);
     CardView& cv = v.cv[card.insert];
     cv.visible.clear();
     std::string q = lower(cv.search);
@@ -3515,6 +4230,23 @@ void cardFrame(CuCanvas c, CuRect r)
 {
     H->drawFillRect(c, r, col(CU_COL_PANEL_BORDER), 5);
     H->drawFillRect(c, { r.x + kFrame, r.y + kFrame, r.w - 2 * kFrame, r.h - 2 * kFrame }, col(CU_COL_PANEL), 3);
+}
+
+// A row's frame (the window): the zone's colour with a 1 px outline, so the header, the cards and the drawer of a row read as one
+// panel on the window's darker ground and the cards' dark frames stand out as they do in the Lower Zone. The row that follows the
+// selection has the selection's outline.
+void rowFrame(CuCanvas c, CuRect r, bool selected)
+{
+    H->drawFillRect(c, r, selected ? selectionBorder() : popupBorder(), 5);
+    H->drawFillRect(c, { r.x + 1, r.y + 1, r.w - 2, r.h - 2 }, col(CU_COL_BACKGROUND), 4);
+}
+
+// The frame around an embedded insert's card and its GUI: a 1 px outline in Cubase's divider colour (the row frame's own outline is
+// too faint to hold two cards together on the Lower Zone's ground) on the same ground, so the two read as one unit.
+void groupFrame(CuCanvas c, CuRect r)
+{
+    H->drawFillRect(c, r, divider(), 5);
+    H->drawFillRect(c, { r.x + 1, r.y + 1, r.w - 2, r.h - 2 }, col(CU_COL_BACKGROUND), 4);
 }
 
 // Name banner: 1 px BANNER_EDGE all round, PANEL_HEADER inside, 13 bold text centred.
@@ -3662,16 +4394,46 @@ CuRect stripBtn(const CuRect& s, int k)
     float y0 = s.y + (s.h - (kToolH + 2 * kStripBtnPitch)) * .5f;
     return { s.x + kStripBtnX, y0 + k * kStripBtnPitch, kQcBtnW, kToolH };
 }
-CuRect stripSlot(const CuRect& s, int i)
+// The track drawer's buttons, in the Inspector header's order: Learn, Get Default QCs from Plug-in (only where the track has factory
+// Quick Controls), Remove all, then Read all | Write all as the joined pair the Inspector has (two cells side by side, a fence between). They
+// are rows at the strip's pitch, centred as for three rows at least (so without the header API, Learn and Remove all sit exactly where
+// 0.9.0 had them); the pair makes the slots start one cell further right. 124 DIP hold four rows at pitch 24.
+float tqcSlotsX() { return kStripSlotsX + (tqcHeaderApi() ? kTqcPairExtra : 0.f); }
+struct TqcBtn { int part; CuRect r; };
+int tqcButtons(const Row& r, const CuRect& s, TqcBtn* out)
 {
-    float pitch = std::max(0.f, s.w - kStripSlotsX - kStripRightMargin + kStripCellGap) / (float)CU_QC_SLOTS;
-    return { s.x + kStripSlotsX + i * pitch, s.y + kStripCellTop, pitch - kStripCellGap, std::min(kStripCellH, s.h - kStripCellTop - 2) };
+    int parts[3], col = 0;
+    bool pair = tqcHeaderApi();
+    parts[col++] = QH_LEARN;
+    if (r.qcDefaults) parts[col++] = QH_DEFAULTS;
+    parts[col++] = QH_REMOVE;
+    int rows = col + (pair ? 1 : 0);
+    float y0 = s.y + (s.h - (kToolH + (std::max(rows, 3) - 1) * kStripBtnPitch)) * .5f;
+    int n = 0;
+    // The header's first row is the Quick Controls power button, then Learn (the Inspector's order): two cells like the R | W pair.
+    float learnDx = pair ? kQcBtnW : 0.f;
+    if (pair) out[n++] = { QH_ACTIVE, { s.x + kStripBtnX, y0, kQcBtnW, kToolH } };
+    for (int k = 0; k < col; ++k)
+        out[n++] = { parts[k], { s.x + kStripBtnX + (k == 0 ? learnDx : 0.f), y0 + k * kStripBtnPitch, kQcBtnW, kToolH } };
+    if (pair) {
+        float y = y0 + col * kStripBtnPitch;
+        out[n++] = { QH_READ_ALL, { s.x + kStripBtnX, y, kQcBtnW, kToolH } };
+        out[n++] = { QH_WRITE_ALL, { s.x + kStripBtnX + kQcBtnW, y, kQcBtnW, kToolH } };
+    }
+    return n;
 }
+CuRect stripSlotAt(const CuRect& s, int i, float slotsX)
+{
+    float pitch = std::max(0.f, s.w - slotsX - kStripRightMargin + kStripCellGap) / (float)CU_QC_SLOTS;
+    return { s.x + slotsX + i * pitch, s.y + kStripCellTop, pitch - kStripCellGap, std::min(kStripCellH, s.h - kStripCellTop - 2) };
+}
+CuRect stripSlot(const CuRect& s, int i) { return stripSlotAt(s, i, kStripSlotsX); }
 
 // ---- Quick Controls: drawing ---------------------------------------------------------------
 // A cell of a button group: on the zone colour like the embedded card's top-bar buttons (VSTFxHeader), on the strip ground, or
 // (card) as a button on the card, which is what the card's tool row is made of.
-void drawToolCell(View& v, CuRect box, bool first, bool last, bool on, bool hot, bool disabled, const char* icon, float em, bool strip = false, bool card = false)
+void drawToolCell(View& v, CuRect box, bool first, bool last, bool on, bool hot, bool disabled, const char* icon, float em, bool strip = false, bool card = false,
+                  CuColor onFillColor = 0)
 {
     CuCanvas c = v.canvas;
     CuColor barBg = col(CU_COL_BACKGROUND);
@@ -3679,6 +4441,7 @@ void drawToolCell(View& v, CuRect box, bool first, bool last, bool on, bool hot,
     CuColor offFill = strip ? cuOverlay(col(CU_COL_PANEL_BORDER), fg(), .16f) : card ? buttonFill() : buttonZone();
     CuColor offEdge = card ? buttonBorder() : divider(), offGlyph = card ? glyph() : cuOverlay(offFill, fg(), .80f);
     CuColor onFill = cuOverlay(barBg, fg(), .80f), onGlyph = cuOverlay(onFill, bgInk(), .80f);
+    if (onFillColor) { onFill = onFillColor; onGlyph = cuOverlay(onFill, CU_BLACK, .80f); }   // a coloured switch (R, W), as on the top bar
     CuColor fill = on ? onFill : offFill;
     if (hot && !disabled) fill = cuOverlay(fill, on ? CU_WHITE : fg(), on ? .08f : .05f);
     CuColor ink = on ? onGlyph : disabled ? col(CU_COL_TEXT_DISABLED) : offGlyph;
@@ -3889,7 +4652,7 @@ void paintQcStrip(View& v, Card& card, const CuRect& s)
 struct TqcCell { CuRect cell, cap; QcSlotRects r; };
 TqcCell tqcCell(const CuRect& s, int i)
 {
-    CuRect c = stripSlot(s, i);
+    CuRect c = stripSlotAt(s, i, tqcSlotsX());
     c.h = std::max(0.f, std::min(kStripCellH + kTqcCapH, s.h - kStripCellTop - 2));
     TqcCell t;
     t.cell = c;
@@ -3947,7 +4710,7 @@ void paintTqcSlot(View& v, const Row& row, int ri, int i, const TqcCell& tc)
     drawTri(c, { ac.x, ac.y + 3.f }, false, dim);
 }
 
-// The drawer: the strip ground, Learn and Clear all where the plug-in strip has its buttons, the 8 slots.
+// The drawer: the strip ground, the Inspector header's buttons (tqcButtons) where the plug-in strip has its own, the 8 slots.
 void paintTqcDrawer(View& v, int ri, const CuRect& s)
 {
     CuCanvas c = v.canvas;
@@ -3955,12 +4718,31 @@ void paintTqcDrawer(View& v, int ri, const CuRect& s)
     H->drawFillRect(c, s, col(CU_COL_PANEL_BORDER), 3);
     bool learning = (row.qcFlags & CU_TRACK_QC_FLAG_LEARNING) != 0;
     auto hot = [&](int part) { return v.hoverTqcRow == ri && v.hoverTqc.part == part; };
-    drawToolCell(v, stripBtn(s, 0), true, true, learning, hot(QH_LEARN), !row.qcOk || !tqcLearnApi(), "learnIcon", 13, true);
-    drawToolCell(v, stripBtn(s, 1), true, true, false, hot(QH_REMOVE), !row.qcOk, "trashcanIcon", 13, true);
+    TqcBtn btns[6];
+    int nb = tqcButtons(row, s, btns);
+    for (int k = 0; k < nb; ++k) {
+        const CuRect& b = btns[k].r;
+        switch (btns[k].part) {
+        case QH_ACTIVE:   drawToolCell(v, b, true, true, row.qcActive != 0, hot(QH_ACTIVE), !row.qcActOk, "onOffIcon", 13, true); break;
+        case QH_LEARN:    drawToolCell(v, b, true, true, learning, hot(QH_LEARN), !row.qcOk || !tqcLearnApi(), "learnIcon", 13, true); break;
+        case QH_DEFAULTS: drawToolCell(v, b, true, true, false, hot(QH_DEFAULTS), !row.qcOk, "refreshIcon", 13, true); break;
+        case QH_REMOVE:   drawToolCell(v, b, true, true, false, hot(QH_REMOVE), !row.qcOk, "trashcanIcon", 13, true); break;
+        case QH_READ_ALL:   // the joined pair: R is the left cell, W the right one, a fence between (lit or not as on the top bar)
+            drawToolCell(v, b, true, false, row.qcReadAll != 0, hot(QH_READ_ALL), !row.qcHdrOk, "readIcon", 12, true, false,
+                         H->skinColor("sequencer.read", 0xFF33B333u));
+            break;
+        case QH_WRITE_ALL:
+            drawToolCell(v, b, false, true, row.qcWriteAll != 0, hot(QH_WRITE_ALL), !row.qcHdrOk, "writeIcon", 12, true, false,
+                         H->skinColor("sequencer.write", 0xFFD94E36u));
+            H->drawLine(c, { b.x, b.y + 0.5f }, { b.x, b.y + b.h - 0.5f },
+                        (row.qcReadAll || row.qcWriteAll) ? withAlpha(col(CU_COL_BACKGROUND), .35f) : divider(), 1.f);
+            break;
+        }
+    }
     if (!row.qcOk) {                       // a MIDI or folder track, a disabled one, none
         const char* msg = !row.track ? "" : !row.enabled ? T("Track disabled", "轨道已停用")
                                                          : T("This track has no Quick Controls.", "这条轨道没有快速控制。");
-        H->drawText(c, { s.x + kStripSlotsX, s.y, std::max(0.f, s.w - kStripSlotsX - kStripRightMargin), s.h }, msg, CU_FONT_LABEL,
+        H->drawText(c, { s.x + tqcSlotsX(), s.y, std::max(0.f, s.w - tqcSlotsX() - kStripRightMargin), s.h }, msg, CU_FONT_LABEL,
                     col(CU_COL_TEXT_DIM), CU_ALIGN_CENTER);
         return;
     }
@@ -4163,7 +4945,6 @@ void paintCard(View& v, const RowEntry& re)
     CuRect r = entryScreenRect(v, re);
     if (r.x > v.w || r.x + r.w < 0) return;
     if (isFolded(card)) { paintFoldedCard(v, re); return; }
-    CardView& cv = cardView(v, idx);
     bool enabled = card.active;   // bypass keeps the name and knobs bright (Cubase: bypassed slot text 183,193,204)
     bool hov = v.hoverItem == card.item;
     auto hb = [&](int b) { return hov && v.hoverBtn == b; };
@@ -4229,6 +5010,7 @@ void paintCard(View& v, const RowEntry& re)
     bool qcMode = cardQc(card);
     paintToolRow(v, card, r, qcMode, hov);
     if (qcMode) { paintQcCard(v, card, r); return; }
+    CardView& cv = cardView(v, idx);
     H->drawFillRect(c, listCell(r), col(CU_COL_BACKGROUND), 3);
 
     CuRect sr = searchRect(r);
@@ -4274,7 +5056,8 @@ void paintCard(View& v, const RowEntry& re)
     int first = (int)(cv.scroll / kRowH);
     float y = lr.y - std::fmod(cv.scroll, kRowH);
     for (int row = first; row < (int)cv.visible.size() && y < lr.y + lr.h; ++row, y += kRowH) {
-        const Param& p = card.params[cv.visible[row]];
+        Param& p = card.params[cv.visible[row]];
+        ensureParamVal(card, p);
         bool hot = hov && v.hoverRow == cv.visible[row];
         bool dragging = paramDrag(v.drag) && v.drag.insert == card.insert && v.drag.paramId == p.info.id;
         if ((hot && !p.readOnly) || dragging)
@@ -4318,6 +5101,11 @@ void paintEmbedCard(View& v, const RowEntry& re)
     Card& card = M.cards[re.cardIdx];
 
     cardFrame(c, r);
+    // The plug-in's own frame: a 1 px outline in the card's padding, just outside what the card holds (top bar, QC strip, the GUI and its
+    // scrollbar), so the GUI reads as a rectangle of its own whatever its colours; it touches no pixel of the plug-in.
+    CuRect well{ r.x + kPad - 1, r.y + kPad - 1, r.w - 2 * kPad + 2, r.h - 2 * kPad + 2 };
+    H->drawFillRect(c, well, popupBorder(), 3);
+    H->drawFillRect(c, { well.x + 1, well.y + 1, well.w - 2, well.h - 2 }, col(CU_COL_PANEL), 2);
 
     // Top bar modelled directly on Cubase's plug-in window top bar (VSTFxHeader in common.xml,
     // pixel-verified against a reference capture and live Cubase state captures):
@@ -4491,6 +5279,24 @@ void paintEmbedCard(View& v, const RowEntry& re)
     }
 }
 
+// The modulators' divider: a line, the label standing on its end (reading bottom to top, as on a folded card), a line.
+void paintModDivider(View& v, const RowEntry& re)
+{
+    CuCanvas c = v.canvas;
+    CuRect r = entryScreenRect(v, re);
+    if (r.x > v.w || r.x + r.w < 0) return;
+    std::string lab = fitText(c, modDividerLabel(), CU_FONT_SMALL, std::max(0.f, r.h - 24.f));
+    float len = lab.empty() ? 0.f : std::ceil(H->measureText(c, lab.c_str(), CU_FONT_SMALL)) + 2.f;
+    float x = std::floor(r.x + r.w * .5f);
+    float y0 = r.y + std::max(0.f, (r.h - len) * .5f), y1 = y0 + len;
+    const bool hot = v.hoverDivider || (v.drag.on && v.drag.divider);   // the splitter lights while it can be (or is being) dragged
+    CuColor ln = hot ? glyph() : divider();
+    if (len > 0.f) H->drawTextRotated(c, { r.x, y0, r.w, len }, lab.c_str(), CU_FONT_SMALL, hot ? col(CU_COL_TEXT) : col(CU_COL_TEXT_DIM));
+    float gap = len > 0.f ? 4.f : 0.f;
+    H->drawFillRect(c, { x, r.y + 2, 1, std::max(0.f, y0 - gap - r.y - 2) }, ln, 0);
+    H->drawFillRect(c, { x, y1 + gap, 1, std::max(0.f, r.y + r.h - 2 - y1 - gap) }, ln, 0);
+}
+
 void paintBar(View& v)
 {
     CuCanvas c = v.canvas;
@@ -4528,12 +5334,20 @@ void paintBar(View& v)
     H->drawLine(c, { 0, kDivY + 0.5f }, { v.w, kDivY + 0.5f }, divider(), 1);
 }
 
-// The view does not own the embeds (the window is open, or another project's view has them): a line of text and, with the window, a button that brings the cards back.
+// The view does not own the embeds (the window is open, or another project is active): a line of text and, with the window,
+// the window icon and a button that brings the cards back.
 void paintPlaceholder(View& v)
 {
     CuCanvas c = v.canvas;
     PhRects ph = placeholderRects(v);
     H->drawText(c, ph.text, placeholderText(), CU_FONT_TITLE, col(CU_COL_TEXT_DIM), CU_ALIGN_CENTER);
+    if (ph.icon.w > 0) {
+        // the window icon: Cubase's "open in separate window" glyph on a toolbar button, like the toolbar's own window button
+        CuColor fill = v.hoverPlaceholderIcon ? cuOverlay(buttonZone(), fg(), .05f) : buttonZone();
+        H->drawFillRect(c, ph.icon, fill, 3);
+        H->drawStrokeRect(c, ph.icon, divider(), 3, 1);
+        H->drawIcon(c, { ph.icon.x - .8f, ph.icon.y + .8f, ph.icon.w, ph.icon.h }, H->iconGlyph("arrowTopRightIcon"), cuOverlay(fill, fg(), .80f), kWindowGlyph);
+    }
     if (ph.btn.w <= 0) return;
     CuColor fill = v.hoverPlaceholderBtn ? cuOverlay(buttonZone(), fg(), .08f) : buttonZone();
     H->drawFillRect(c, ph.btn, fill, 3.f);
@@ -4546,26 +5360,28 @@ void paintSettingsMenu(const View& v)
     if (!v.settingsOpen) return;
     CuCanvas c = v.canvas;
     CuRect m = settingsMenuRect(v);
+    auto ids = settingsMenuIds();
     // Cubase command menu (PopupFrame)
     H->drawFillRect(c, m, col(CU_COL_FIELD), 3.f);
     H->drawStrokeRect(c, m, divider(), 3.f, 1.f);
     float y = m.y + kMenuPadY;
-    for (int i = 0; i < settingsItems(); ++i, y += kMenuRowH) {
+    for (int i = 0; i < (int)ids.size(); ++i, y += kMenuRowH) {
         bool hot = (i == v.hoverMenuRow);
         if (hot) H->drawFillRect(c, { m.x + 2, y, m.w - 4, kMenuRowH }, selection(), 2.f);
         CuColor tc = hot ? cuOverlay(selection(), fg(), .80f) : col(CU_COL_TEXT);
-        if (settingsItemChecked(i))
+        if (settingsItemChecked(ids[i]))
             H->drawIcon(c, { m.x + 6, y, 16, kMenuRowH }, H->iconGlyph("checkmarkIcon"), tc, 12);
-        H->drawText(c, { m.x + 26, y, std::max(0.f, m.w - 36), kMenuRowH }, settingsItemLabel(i),
+        std::string lbl = settingsItemLabel(ids[i]);
+        H->drawText(c, { m.x + 26, y, std::max(0.f, m.w - 36), kMenuRowH }, lbl.c_str(),
                     CU_FONT_LABEL, tc, CU_ALIGN_LEFT);
     }
 }
 
 // Cubase project-window h-scrollbar (AppUI::ScrollBar, verified in a reference capture)
-void paintHScrollbar(const View& v, float totalW)
+void paintHScrollbar(const View& v, const Layout& L)
 {
     CuCanvas c = v.canvas;
-    CuRect b = hbarTrack(v);
+    CuRect b = hbarTrack(v, L);
     CuColor track = buttonZone();
     CuColor divCol = divider();
     CuColor thumbBase = colOr(CU_COL_SCROLLBAR_THUMB_HI, 0xFFF4F4F4u);   // measured 244,244,244
@@ -4578,10 +5394,10 @@ void paintHScrollbar(const View& v, float totalW)
     };
     drawArrowBtn({ b.x, b.y, kHArrowW, b.h }, true, HBAR_LEFT);
     drawArrowBtn({ b.x + b.w - kHArrowW, b.y, kHArrowW, b.h }, false, HBAR_RIGHT);
-    CuRect tr = hbarThumbTrack(v);
+    CuRect tr = hbarThumbTrack(b);
     if (v.hoverHBar == HBAR_TRACK || v.hoverHBar == HBAR_THUMB || (v.drag.on && v.drag.hscroll))
         H->drawFillRect(c, tr, divCol, 2.f);
-    CuRect th = thumbRect(tr, false, viewWidth(v), totalW, v.hscroll);
+    CuRect th = hbarThumb(v, L);
     H->drawFillRect(c, th, thumbBase, th.h / 2.f);
 }
 
@@ -4613,6 +5429,8 @@ void paintRowHeader(View& v, const Band& b)
                 col(CU_COL_TEXT_DIM), CU_ALIGN_LEFT);
     if (qcBtn)                             // the row's track Quick Controls drawer: lit while open, like a card's QC switch
         drawSegCell(v, headerQcRect(r), true, true, row.qcOpen, hot && v.hoverHdrQc, false, "QC");
+    if (headerHasMod(row, r))              // the modulators in a row under the inserts: lit while they are there, like the QC switch above it
+        drawSegCell(v, headerModRect(r), true, true, row.modBelow, hot && v.hoverHdrMod, false, T("Mod", "调制"));
     if (closable) {
         CuRect x = headerCloseRect(r);
         bool xh = hot && v.hoverHdrClose;
@@ -4683,7 +5501,7 @@ void paint(void*, CuCanvas c)
     if (M.dirty || M.needsMeasure) rebuildModel(c, /*allowEmbedSync=*/false);
 
     Layout L = buildLayout(v);
-    v.hscroll = std::clamp(v.hscroll, 0.f, std::max(0.f, L.totalW - L.viewW));
+    v.hscroll = std::clamp(v.hscroll, 0.f, L.hmax);
     v.vscroll = std::clamp(v.vscroll, 0.f, std::max(0.f, L.totalH - L.areaH));
 
     // the window's ground is the field colour (Modulators' window: 29,30,31), darker than the zone
@@ -4696,24 +5514,48 @@ void paint(void*, CuCanvas c)
         if (v.settingsOpen) paintSettingsMenu(v);
         return;
     }
-    const float inset = rowsInset();
-    // the cards, under the row headers (which stand fixed at the left while the cards scroll sideways)
-    H->pushClip(c, { inset, top, std::max(0.f, L.viewW - inset), L.areaH });
+    const float inset = areaInset(v), right = areaRight(v, L);
+    if (rowsUi()) {   // each row in its frame
+        H->pushClip(c, { 0, top, L.viewW, L.areaH });
+        for (const Band& b : L.bands) {
+            CuRect fr = rowFrameRect(L, b);
+            if (fr.y < v.h && fr.y + fr.h > top) rowFrame(c, fr, M.rows[b.row].id == M.followId);
+        }
+        H->popClip(c);
+    }
+    // the cards, under the row headers (which stand fixed at the left while the cards scroll sideways), inside the rows' frames
+    H->pushClip(c, { inset, top, std::max(0.f, right - inset), L.areaH });
     for (const Band& b : L.bands) {
         const Row& row = M.rows[b.row];
         if (row.nItems > 0) continue;
         const char* msg = !row.track ? T("Select an audio or instrument track to see its inserts.", "选择一条音频或乐器轨道来查看它的插入效果。")
                         : !row.enabled ? T("Track disabled", "轨道已停用")
                                        : T("This track has no insert effects.", "这条轨道没有插入效果。");
-        H->drawText(c, { inset + 16, b.y, std::max(0.f, L.viewW - inset - 32), b.h }, msg, CU_FONT_LABEL, col(CU_COL_TEXT_DIM), CU_ALIGN_CENTER);
+        H->drawText(c, { inset + 16, b.y, std::max(0.f, right - inset - 32), b.h }, msg, CU_FONT_LABEL, col(CU_COL_TEXT_DIM), CU_ALIGN_CENTER);
+    }
+    for (const auto& g : L.groups) {
+        CuRect gr{ g.x - v.hscroll, g.y, g.w, g.h };
+        if (gr.x + gr.w < g.clipL || gr.x > g.clipR || gr.y + gr.h < top || gr.y > v.h) continue;
+        H->pushClip(c, { g.clipL, top, std::max(0.f, g.clipR - g.clipL), L.areaH });
+        groupFrame(c, gr);
+        H->popClip(c);
     }
     for (const auto& re : L.entries) {
+        const bool cut = !re.still;                  // the cards are cut at the row headers, the divider and the rows' right edge
+        if (cut) H->pushClip(c, { re.clipL, top, std::max(0.f, re.clipR - re.clipL), L.areaH });
         if (re.kind == RowKind::Tile) paintTile(v, re);
         else if (re.kind == RowKind::Card) paintCard(v, re);
         else if (re.kind == RowKind::Note) paintNote(v, re);
+        else if (re.kind == RowKind::Divider) paintModDivider(v, re);
         else paintEmbedCard(v, re);
+        if (cut) H->popClip(c);
     }
-    for (const Drawer& d : L.drawers) paintTqcDrawer(v, d.row, d.rect);
+    for (const Drawer& d : L.drawers) {
+        // the 1 px divider of Cubase's toolbar band, in the gap between the row's cards / modulators and its Quick Controls drawer
+        const float ly = std::floor(d.rect.y - kTqcGap * .5f) + .5f;
+        H->drawLine(c, { inset, ly }, { right, ly }, divider(), 1);
+        paintTqcDrawer(v, d.row, d.rect);
+    }
     H->popClip(c);
 
     if (rowsUi()) {
@@ -4723,7 +5565,7 @@ void paint(void*, CuCanvas c)
         H->popClip(c);
     }
 
-    if (L.hasH) paintHScrollbar(v, L.totalW);
+    if (hbarOn(v, L)) paintHScrollbar(v, L);
     if (L.hasV) paintRowsVScrollbar(v, L);
     if (v.settingsOpen) paintSettingsMenu(v);
     if (v.dd.open) paintDropdown(v);
@@ -4755,12 +5597,26 @@ void oneShotEdit(CuCanvas c, Card& card, Param& p, double val)
     H->paramEndEdit(card.insert, p.info.id);
 }
 
+// The divider's grab area: its 14 px and a little into the gaps beside it, across the height of the rows (a row without modulators has none).
+bool hitDivider(const View& v, CuPoint p, int* rowOut = nullptr)
+{
+    if (!rowsUi() || !ownsEmbeds(v) || p.y < areaTop()) return false;
+    Layout L = buildLayout(v);
+    if (!L.split || p.y >= areaTop() + L.areaH) return false;
+    for (const auto& re : L.entries) {
+        if (re.kind != RowKind::Divider) continue;
+        if (p.x >= re.x - kModDivGrab && p.x < re.x + re.w + kModDivGrab && p.y >= re.y && p.y < re.y + re.h) { if (rowOut) *rowOut = re.row; return true; }
+    }
+    return false;
+}
+
 bool hitRowEntry(const View& v, CuPoint p, RowEntry& out)
 {
     if (p.y < areaTop()) return false;
     Layout L = buildLayout(v);
-    if (p.y >= areaTop() + L.areaH || p.x < rowsInset() || p.x >= L.viewW) return false;   // headers, the scrollbars: not cards
+    if (p.y >= areaTop() + L.areaH || p.x < areaInset(v) || p.x >= areaRight(v, L)) return false;   // headers, the frames' edge, the scrollbars: not cards
     for (const auto& re : L.entries) {
+        if (!re.still && (p.x < re.clipL || p.x >= re.clipR)) continue;    // a card cut off at the divider is not there
         if (inside(entryScreenRect(v, re), p)) { out = re; return true; }
     }
     return false;
@@ -4806,20 +5662,22 @@ QcHit hitQcStrip(const CuRect& s, CuPoint p)
     return h;
 }
 
-// The track Quick Controls drawer under `p`: its row (Model::rows index) and what in it (QH_LEARN, QH_REMOVE = Clear all, a slot's
+// The track Quick Controls drawer under `p`: its row (Model::rows index) and what in it (QH_LEARN, QH_DEFAULTS, QH_REMOVE = Clear all, QH_READ_ALL, QH_WRITE_ALL, a slot's
 // parts; an empty slot is QH_SLOT all over).
 bool hitTqc(const View& v, CuPoint p, int& rowOut, QcHit& h)
 {
     h = {};
     if (!tqcApi() || !ownsEmbeds(v) || p.y < kAreaTop) return false;
     Layout L = buildLayout(v);
-    if (p.y >= kAreaTop + L.areaH || p.x < rowsInset() || p.x >= L.viewW) return false;
+    if (p.y >= kAreaTop + L.areaH || p.x < areaInset(v) || p.x >= areaRight(v, L)) return false;
     for (const Drawer& d : L.drawers) {
         if (!inside(d.rect, p)) continue;
         rowOut = d.row;
         const Row& r = M.rows[d.row];
-        for (int k = 0; k < 2; ++k)
-            if (inside(stripBtn(d.rect, k), p)) { h.part = k == 0 ? QH_LEARN : QH_REMOVE; h.box = d.rect; return true; }
+        TqcBtn btns[6];
+        int nb = tqcButtons(r, d.rect, btns);
+        for (int k = 0; k < nb; ++k)
+            if (inside(btns[k].r, p)) { h.part = btns[k].part; h.box = d.rect; return true; }
         if (!r.qcOk) return true;
         for (int i = 0; i < CU_QC_SLOTS; ++i) {
             TqcCell tc = tqcCell(d.rect, i);
@@ -4970,9 +5828,10 @@ int hitEmbedGrip(const View& v, CuPoint p, CuInsert* insOut)
     if (!embedApi() || v.embeds.empty() || p.y < areaTop() || (v.settingsOpen && inside(settingsMenuRect(v), p)) || (v.rm.open && inside(v.rm.rect, p))) return EGRIP_NONE;
     Layout L = buildLayout(v);
     float visBot = kAreaTop + L.areaH;
-    if (p.x < rowsInset() || p.x >= L.viewW || p.y >= visBot) return EGRIP_NONE;
+    if (p.x < areaInset(v) || p.x >= L.viewW || p.y >= visBot) return EGRIP_NONE;   // the band beyond the last card lies in its row's frame padding
     for (const auto& re : L.entries) {
         if (re.kind != RowKind::Embed) continue;
+        if (p.x < re.clipL || p.x >= re.clipR + (L.split && re.clipR < areaRight(v, L) - 0.5f ? kModDivGrab : areaPad(v))) continue;   // cut off by the divider (its grab area starts there)
         auto it = v.embeds.find(re.insert);
         if (it == v.embeds.end() || !it->second.canResize || !it->second.handle) continue;
         CuRect cr = entryScreenRect(v, re);
@@ -5027,33 +5886,35 @@ void dragEmbedGrip(View& v, CuPoint pos)
     syncEmbedBounds(v);
 }
 
-// The card row's scrollbar takes its own 12 px row under the cards while overflowing.
-bool inHScrollbar(const View& v, CuPoint p) { return hasHScrollbar(v) && p.y >= v.h - kHBarH; }
+// The card row's scrollbar takes its own 12 px row under the inserts while they overflow.
 int hitHBar(const View& v, CuPoint p)
 {
-    if (!inHScrollbar(v, p)) return HBAR_NONE;
-    CuRect b = hbarTrack(v);
+    if (p.y < v.h - kHBarH) return HBAR_NONE;
+    Layout L = buildLayout(v);
+    if (!hbarOn(v, L)) return HBAR_NONE;
+    CuRect b = hbarTrack(v, L);
+    if (!inside(b, p)) return HBAR_NONE;
     if (p.x < b.x + kHArrowW) return HBAR_LEFT;
     if (p.x >= b.x + b.w - kHArrowW) return HBAR_RIGHT;
-    CuRect th = thumbRect(hbarThumbTrack(v), false, v.w, contentWidth(v), v.hscroll);
-    return inside(th, p) ? HBAR_THUMB : HBAR_TRACK;
+    return inside(hbarThumb(v, L), p) ? HBAR_THUMB : HBAR_TRACK;
 }
 
 void stepHScroll(View& v, int dir)
 {
     Layout L = buildLayout(v);
-    float mx = std::max(0.f, L.totalW - L.viewW);
-    float inset = rowsInset();           // a card at scroll s sits at x - s: this is the scroll that puts it right of the headers
+    float mx = L.hmax;
+    float origin = areaInset(v);          // a card at scroll s sits at x - s: this is the scroll that puts it right of the headers
+    float& hs = v.hscroll;
     if (dir > 0) {
         for (const auto& re : L.entries) {
-            if (re.x - inset > v.hscroll + 1.f) { v.hscroll = std::min(re.x - inset, mx); return; }
+            if (!re.still && re.x - origin > hs + 1.f) { hs = std::min(re.x - origin, mx); return; }
         }
-        v.hscroll = mx;
+        hs = mx;
     } else {
         for (int i = (int)L.entries.size() - 1; i >= 0; --i) {
-            if (L.entries[i].x - inset < v.hscroll - 1.f) { v.hscroll = std::max(0.f, L.entries[i].x - inset); return; }
+            if (!L.entries[i].still && L.entries[i].x - origin < hs - 1.f) { hs = std::max(0.f, L.entries[i].x - origin); return; }
         }
-        v.hscroll = 0.f;
+        hs = 0.f;
     }
 }
 
@@ -5187,7 +6048,10 @@ void setViewMode(View& v, Card& card, int mode)
 {
     M.viewMode[card.insert] = mode;
     closeDropdown(v);
-    if (mode == 2) setLearn(card.insert, false, "switched to the list");
+    if (mode == 2) {
+        setLearn(card.insert, false, "switched to the list");
+        ensureCardParams(v.canvas, card, /*wantSize=*/true);
+    }
     v.focusSearch = nullptr;
     H->log(H, CU_LOG_INFO, "card %p view: %s", (void*)card.insert, mode == 1 ? "Quick Controls" : "parameter list");
     invalidateAll();
@@ -5254,6 +6118,7 @@ std::vector<CuInsert> groupOf(CuInsert ins)
     return { ins };
 }
 
+
 void pressButton(View& v, const RowEntry& re, int btn, CuPoint pos, int modifiers)
 {
     if (btn == BTN_ADD) { openSelector(M.rows[M.items[re.itemIdx].row].track, M.items[re.itemIdx].first); return; }
@@ -5309,13 +6174,15 @@ void pressButton(View& v, const RowEntry& re, int btn, CuPoint pos, int modifier
 
 void toggleSettingsMenuRow(View& v, int row)
 {
-    switch (row) {
-    case 0: S.reembedOnTrackSwitch = !S.reembedOnTrackSwitch; saveBoolSetting(kSetReembedTrack, S.reembedOnTrackSwitch); break;
-    case 1: S.reembedOnTabSwitch   = !S.reembedOnTabSwitch;   saveBoolSetting(kSetReembedTab, S.reembedOnTabSwitch); break;
-    case 2: S.reopenCubaseWindow   = !S.reopenCubaseWindow;   saveBoolSetting(kSetReopenWin, S.reopenCubaseWindow); break;
-    case 3:
-    case 4: {
-        bool qc = row == 3;
+    auto ids = settingsMenuIds();
+    if (row < 0 || row >= (int)ids.size()) return;
+    switch (ids[row]) {
+    case SM_REEMBED_TRACK: S.reembedOnTrackSwitch = !S.reembedOnTrackSwitch; saveBoolSetting(kSetReembedTrack, S.reembedOnTrackSwitch); break;
+    case SM_REEMBED_TAB:   S.reembedOnTabSwitch   = !S.reembedOnTabSwitch;   saveBoolSetting(kSetReembedTab, S.reembedOnTabSwitch); break;
+    case SM_REOPEN_WIN:    S.reopenCubaseWindow   = !S.reopenCubaseWindow;   saveBoolSetting(kSetReopenWin, S.reopenCubaseWindow); break;
+    case SM_DEFAULT_QC:
+    case SM_DEFAULT_LIST: {
+        bool qc = ids[row] == SM_DEFAULT_QC;
         if (S.defaultQc != qc) {
             S.defaultQc = qc;
             saveDefaultView(qc);
@@ -5326,6 +6193,12 @@ void toggleSettingsMenuRow(View& v, int row)
         }
         break;
     }
+    case SM_ALWAYS_ON_TOP:
+        S.alwaysOnTop = !S.alwaysOnTop;
+        saveBoolSetting(kSetAlwaysOnTop, S.alwaysOnTop);
+        if (g_win && alwaysOnTopApi()) H->floatWindowSetAlwaysOnTop(g_win, S.alwaysOnTop ? 1 : 0);
+        H->log(H, CU_LOG_INFO, "window always on top: %s", S.alwaysOnTop ? "on" : "off");
+        break;
     }
     H->canvasInvalidate(v.canvas);
 }
@@ -5383,6 +6256,9 @@ void rowMenuActivate(View& v, int k)
     case MI_QC:
         setTqcOpen(ri, !M.rows[ri].qcOpen, "the row menu");
         break;
+    case MI_MOD_BELOW:
+        setModBelow(ri, !M.rows[ri].modBelow, "the row menu");
+        break;
     case MI_LEARN:
         tqcLearn(M.rows[ri], items[k].tick ? -1 : slot, "the slot menu");
         break;
@@ -5423,6 +6299,18 @@ void tqcPress(View& v, int ri, const QcHit& h, CuPoint pos, bool dbl)
     case QH_REMOVE:                        // Clear all, asked first as Cubase does
         if (!dbl && r.qcOk) openConfirm(v, nullptr, h.box, r.track);
         break;
+    case QH_DEFAULTS:                      // the plug-in's factory 8 (Cubase asks nothing and keeps no undo)
+        if (!dbl && r.qcOk && r.qcDefaults) tqcHeaderSet(r, "resetToDefault", 1, "Get Default QCs button");
+        break;
+    case QH_ACTIVE:                        // Quick Controls on / off: one global value, every drawer and the Inspector follow
+        if (!dbl && r.qcOk && r.qcActOk) tqcHeaderSet(r, "QCActive", r.qcActive ? 0 : 1, "Quick Controls on/off button");
+        break;
+    case QH_READ_ALL:
+        if (!dbl && r.qcOk && r.qcHdrOk) tqcHeaderSet(r, "QCReadAll", r.qcReadAll ? 0 : 1, "Read all button");
+        break;
+    case QH_WRITE_ALL:
+        if (!dbl && r.qcOk && r.qcHdrOk) tqcHeaderSet(r, "QCWriteAll", r.qcWriteAll ? 0 : 1, "Write all button");
+        break;
     case QH_SLOT:
         if (dbl || h.slot < 0) break;
         if (!r.qc[h.slot].assigned)        // the plus: learn into it (pressed again while it learns: off)
@@ -5455,15 +6343,17 @@ void updateHover(View& v, CuPoint pos)
     bool sbHot = hasSettingsBtn(v) && inside(settingsBtnRect(v), pos);
     bool wbHot = !sbHot && hasWindowBtn(v) && inside(windowBtnRect(v), pos);
     bool phHot = !ownsEmbeds(v) && !v.settingsOpen && inside(placeholderRects(v).btn, pos);
+    bool phIconHot = !ownsEmbeds(v) && !v.settingsOpen && !sbHot && !wbHot && inside(placeholderRects(v).icon, pos);
     int menuRow = hitSettingsMenu(v, pos);
     bool inMenu = v.settingsOpen && inside(settingsMenuRect(v), pos);
 
     int hbar = (sbHot || inMenu) ? HBAR_NONE : hitHBar(v, pos);
+    bool divHot = !sbHot && !wbHot && !inMenu && !hbar && ownsEmbeds(v) && hitDivider(v, pos);
     int hdr = -1, rvbar = VBAR_NONE, tqcRow = -1;
-    bool hdrClose = false, hdrQc = false, addHot = false;
+    bool hdrClose = false, hdrQc = false, hdrMod = false, addHot = false;
     QcHit tqcHit;
     if (!sbHot && !wbHot && !inMenu && ownsEmbeds(v)) {
-        if (!hitHeader(v, pos, hdr, hdrClose, &hdrQc)) hdr = -1;
+        if (!hitHeader(v, pos, hdr, hdrClose, &hdrQc, &hdrMod)) hdr = -1;
         addHot = hdr < 0 && hitAddBtn(v, pos);
         if (!hbar) rvbar = hitRowsVBar(v, pos);
         if (hdr < 0 && !addHot && !hbar && rvbar == VBAR_NONE && !hitTqc(v, pos, tqcRow, tqcHit)) tqcRow = -1;
@@ -5484,10 +6374,17 @@ void updateHover(View& v, CuPoint pos)
     } else if (wbHot) {
         tipText = v.isWindow ? std::string(T("Bring back to the Lower Zone", "放回下区")) : trCubase("Open in Separate Window", "在独立窗口中打开");
         tipAnchor = windowBtnRect(v);
+    } else if (phIconHot) {
+        tipText = T("Bring the Insert Rack window to the front", "把 Insert Rack 窗口置于最前");
+        tipAnchor = placeholderRects(v).icon;
     } else if (tqcRow >= 0) {
         const Row& tr = M.rows[tqcRow];
-        if (tqcHit.part == QH_LEARN) tipText = trCubase("QC Learn Mode", "QC 学习模式");
-        else if (tqcHit.part == QH_REMOVE) tipText = T("Clear all Quick Control assignments of the track", "清除这条轨道的全部快速控制分配");
+        if (tqcHit.part == QH_ACTIVE) tipText = trCubase("Quick Controls on/off", "快速控制开/关");
+        else if (tqcHit.part == QH_LEARN) tipText = trCubase("QC Learn Mode", "QC 学习模式");
+        else if (tqcHit.part == QH_DEFAULTS) tipText = trCubase("Get Default QCs from Plug-in", "从插件取回默认 QC");
+        else if (tqcHit.part == QH_REMOVE) tipText = trRemoveAllQc();
+        else if (tqcHit.part == QH_READ_ALL) tipText = trCubase("Read Automation", "读取自动化");
+        else if (tqcHit.part == QH_WRITE_ALL) tipText = trCubase("Write Automation", "写入自动化");
         else if (tqcHit.slot >= 0 && tr.qcOk) {
             const CuTrackQcSlot& ts = tr.qc[tqcHit.slot];
             if (!ts.assigned) tipText = T("Learn: touch a parameter of the track", "学习：触碰这条轨道的一个参数");
@@ -5498,12 +6395,21 @@ void updateHover(View& v, CuPoint pos)
         }
         Layout L = buildLayout(v);
         for (const Drawer& d : L.drawers)
-            if (d.row == tqcRow)
-                tipAnchor = tqcHit.part == QH_LEARN ? stripBtn(d.rect, 0) : tqcHit.part == QH_REMOVE ? stripBtn(d.rect, 1)
-                          : tqcHit.slot >= 0 ? tqcCell(d.rect, tqcHit.slot).cell : d.rect;
+            if (d.row == tqcRow) {
+                TqcBtn btns[6];
+                int nb = tqcButtons(tr, d.rect, btns);
+                tipAnchor = tqcHit.slot >= 0 ? tqcCell(d.rect, tqcHit.slot).cell : d.rect;
+                for (int k = 0; k < nb; ++k)
+                    if (btns[k].part == tqcHit.part) tipAnchor = btns[k].r;
+            }
     } else if (hdr >= 0) {
         const Row& hr = M.rows[hdr];
-        if (hdrQc) {
+        if (hdrMod) {
+            tipText = hr.modBelow ? T("Show the track's modulators beside the inserts", "把轨道的调制器显示在插入效果旁边")
+                                  : T("Show the track's modulators in a row below the inserts", "把轨道的调制器显示在插入效果下面一行");
+            Layout L = buildLayout(v);
+            for (const Band& b : L.bands) if (b.row == hdr) tipAnchor = headerModRect(headerRect(b));
+        } else if (hdrQc) {
             tipText = T("Show / hide the track's Quick Controls", "显示/隐藏轨道的快速控制");
             Layout L = buildLayout(v);
             for (const Band& b : L.bands) if (b.row == hdr) tipAnchor = headerQcRect(headerRect(b));
@@ -5542,6 +6448,9 @@ void updateHover(View& v, CuPoint pos)
                 if (inside(st, pos)) { qh = hitQcStrip(st, pos); qhIns = re.insert; qhRect = st; }
             }
             if (!embBtn && qh.part == QH_NONE) embVBar = hitEmbedVBar(v, re, pos);
+        } else if (re.kind == RowKind::Divider) {
+            tipText = T("Modulators\nDrag to resize, double-click to reset", "调制器\n拖动调整宽度，双击恢复默认");
+            tipAnchor = sr;
         } else {
             it = re.itemIdx;
             btn = hitCardButton(v, re, pos, &qh);
@@ -5582,7 +6491,7 @@ void updateHover(View& v, CuPoint pos)
         }
         if (qh.part == QH_LEARN) tipText = trCubase("QC Learn Mode", "QC 学习模式");
         else if (qh.part == QH_DEFAULTS) tipText = trCubase("Get Default QCs from Plug-in", "从插件取回默认 QC");
-        else if (qh.part == QH_REMOVE) tipText = trCubase("Remove All QC Assignments", "删除所有 QC 分配");
+        else if (qh.part == QH_REMOVE) tipText = trRemoveAllQc();
         if (qh.part == QH_LEARN || qh.part == QH_DEFAULTS || qh.part == QH_REMOVE)
             tipAnchor = qh.strip ? stripBtn(qhRect, qh.part == QH_LEARN ? 0 : qh.part == QH_DEFAULTS ? 1 : 2)
                                  : qcToolBtn(qhRect, qh.part == QH_LEARN ? 0 : qh.part == QH_DEFAULTS ? 1 : 2);
@@ -5592,10 +6501,12 @@ void updateHover(View& v, CuPoint pos)
     if (sbHot != v.hoverSettingsBtn) { v.hoverSettingsBtn = sbHot; dirty = true; }
     if (wbHot != v.hoverWindowBtn) { v.hoverWindowBtn = wbHot; dirty = true; }
     if (phHot != v.hoverPlaceholderBtn) { v.hoverPlaceholderBtn = phHot; dirty = true; }
+    if (phIconHot != v.hoverPlaceholderIcon) { v.hoverPlaceholderIcon = phIconHot; dirty = true; }
     if (menuRow != v.hoverMenuRow) { v.hoverMenuRow = menuRow; dirty = true; }
     if (hbar != v.hoverHBar) { v.hoverHBar = hbar; dirty = true; }
-    if (hdr != v.hoverHdr || hdrClose != v.hoverHdrClose || hdrQc != v.hoverHdrQc) {
-        v.hoverHdr = hdr; v.hoverHdrClose = hdrClose; v.hoverHdrQc = hdrQc;
+    if (divHot != v.hoverDivider) { v.hoverDivider = divHot; dirty = true; }
+    if (hdr != v.hoverHdr || hdrClose != v.hoverHdrClose || hdrQc != v.hoverHdrQc || hdrMod != v.hoverHdrMod) {
+        v.hoverHdr = hdr; v.hoverHdrClose = hdrClose; v.hoverHdrQc = hdrQc; v.hoverHdrMod = hdrMod;
         dirty = true;
     }
     if (tqcRow != v.hoverTqcRow || !(tqcHit == v.hoverTqc)) { v.hoverTqcRow = tqcRow; v.hoverTqc = tqcHit; dirty = true; }
@@ -5623,10 +6534,11 @@ void updateHover(View& v, CuPoint pos)
     bool editable = row >= 0 && !M.cards[cardOf(it)].params[row].readOnly;
     int grip = (sbHot || inMenu) ? EGRIP_NONE : hitEmbedGrip(v, pos, nullptr);
     int cur = 0;
-    if (grip == EGRIP_CORNER) cur = 5;
+    if (divHot) cur = 4;                                  // the size-we cursor of the embed's right edge
+    else if (grip == EGRIP_CORNER) cur = 5;
     else if (grip == EGRIP_RIGHT) cur = 4;
     else if (grip == EGRIP_BOTTOM) cur = 3;
-    else if (sbHot || wbHot || phHot || menuRow >= 0 || isEmbedTopClickable(embBtn) || hdr >= 0 || addHot || rvbar != VBAR_NONE) cur = 1;
+    else if (sbHot || wbHot || phHot || phIconHot || menuRow >= 0 || isEmbedTopClickable(embBtn) || hdr >= 0 || addHot || rvbar != VBAR_NONE) cur = 1;
     else if (tqcRow >= 0) cur = (tqcHit.part == QH_KNOB || tqcHit.part == QH_VALUE) ? 3
                               : (tqcHit.part == QH_NONE || (tqcHit.part == QH_SLOT && M.rows[tqcRow].qc[tqcHit.slot].assigned)) ? 0 : 1;
     else if (btn == BTN_SEARCH) cur = 2;
@@ -5637,6 +6549,23 @@ void updateHover(View& v, CuPoint pos)
     else if (btn) cur = 1;
     else if (editable) cur = 3;
     H->canvasSetCursor(v.canvas, cur);
+}
+
+// ---- the modulators' divider ---------------------------------------------------------------------------------------
+// Dragging moves the divider: the inserts' side gets the width, the modulators' side the rest (each side scrolls on its own when its cards
+// do not fit). The layout keeps both sides at their minimum width; the width kept is the one it allowed.
+void dragDivider(View& v, CuPoint pos)
+{
+    Layout L0 = buildLayout(v);
+    if (!L0.split) { endDrag(v); return; }
+    S.splitW = std::max(kMinInsW, pos.x - v.drag.dividerGrab - kModDivGap - rowsInset());
+    Layout L = buildLayout(v);
+    S.splitW = std::max(kMinInsW, L.aRight - rowsInset());     // what the layout allowed
+    clampHScroll(v);
+    H->canvasSetCursor(v.canvas, 4);
+    syncEmbedBounds(v);
+    // A bar that comes or goes changes the height the cards have: the embeds are fitted again (fitEmbeds waits for the button to go up).
+    if (L.hasH != L0.hasH) v.syncDeferred = true;
 }
 
 // ---- middle-button drag: pan like the hand tool ----------------------------------------------------
@@ -5681,7 +6610,7 @@ void startPan(View& v, CuPoint pos)
 void panTo(View& v, CuPoint pos)
 {
     Pan& pn = v.pan;
-    v.hscroll = std::clamp(pn.hscroll0 - (pos.x - pn.start.x), 0.f, maxHScroll(v));
+    v.hscroll = std::clamp(pn.hscroll0 - (pos.x - pn.start.x), 0.f, buildLayout(v).hmax);
     if (!pn.listIns && !pn.embedIns) v.vscroll = std::clamp(pn.vscroll0 - (pos.y - pn.start.y), 0.f, maxVScroll(v));   // up and down move the rows
     if (pn.listIns) {
         int ci = cardIndex(pn.listIns);
@@ -5744,11 +6673,14 @@ void mouse(void*, CuCanvas c, const CuMouseEvent* e)
         }
         if (v.drag.on) {
             if (!(e->buttons & CU_BUTTON_LEFT)) { endDrag(v); H->canvasInvalidate(c); return; }   // missed the UP
-            if (v.drag.hscroll) {
-                float totalW = contentWidth(v), vw = viewWidth(v);
-                CuRect tr = hbarThumbTrack(v), th = thumbRect(tr, false, vw, totalW, v.hscroll);
-                float ratio = std::max(0.f, totalW - vw) / std::max(1.f, tr.w - th.w);
-                v.hscroll = std::clamp(v.drag.startScroll + (e->pos.x - v.drag.start) * ratio, 0.f, std::max(0.f, totalW - vw));
+            if (v.drag.divider) {
+                dragDivider(v, e->pos);
+                if (!viewAlive(&v)) return;
+            } else if (v.drag.hscroll) {
+                Layout L = buildLayout(v);
+                CuRect tr = hbarThumbTrack(hbarTrack(v, L)), th = hbarThumb(v, L);
+                float ratio = L.hmax / std::max(1.f, tr.w - th.w);
+                v.hscroll = std::clamp(v.drag.startScroll + (e->pos.x - v.drag.start) * ratio, 0.f, L.hmax);
                 syncEmbedBounds(v);
             } else if (v.drag.rowsVScroll) {
                 Layout L = buildLayout(v);
@@ -5808,12 +6740,12 @@ void mouse(void*, CuCanvas c, const CuMouseEvent* e)
         if (tooltipApi()) H->canvasSetTooltip(c, nullptr, nullptr);
         if (!v.drag.on) {
             if (v.hoverBtn == BTN_VSCROLL) markListBar(v, v.hoverItem);
-            v.hoverItem = v.hoverRow = -1; v.hoverBtn = 0; v.hoverHBar = HBAR_NONE;
+            v.hoverItem = v.hoverRow = -1; v.hoverBtn = 0; v.hoverHBar = HBAR_NONE; v.hoverDivider = false;
             v.hoverEmbed = nullptr; v.hoverEmbedBtn = EBTN_NONE; v.hoverEmbedVBar = VBAR_NONE;
             v.hoverSettingsBtn = false; v.hoverMenuRow = -1;
-            v.hoverWindowBtn = v.hoverPlaceholderBtn = false;
+            v.hoverWindowBtn = v.hoverPlaceholderBtn = v.hoverPlaceholderIcon = false;
             v.hoverHdr = -1; v.hoverHdrClose = false; v.hoverAdd = false; v.hoverRowsVBar = VBAR_NONE;
-            v.hoverHdrQc = false; v.hoverTqcRow = -1; v.hoverTqc = {};
+            v.hoverHdrQc = v.hoverHdrMod = false; v.hoverTqcRow = -1; v.hoverTqc = {};
             H->canvasInvalidate(c);
         }
         return;
@@ -5895,8 +6827,9 @@ void mouse(void*, CuCanvas c, const CuMouseEvent* e)
             if (inside(settingsMenuRect(v), e->pos)) return;
         }
 
-        if (!ownsEmbeds(v)) {                  // placeholder: its button is all there is
-            if (e->kind == CU_MOUSE_DOWN && inside(placeholderRects(v).btn, e->pos)) bringBack();
+        if (!ownsEmbeds(v)) {                  // placeholder: its icon and its button are all there is
+            if (e->kind == CU_MOUSE_DOWN && inside(placeholderRects(v).icon, e->pos)) placeholderIconClick(v);
+            else if (e->kind == CU_MOUSE_DOWN && inside(placeholderRects(v).btn, e->pos)) bringBack();
             return;
         }
 
@@ -5932,9 +6865,10 @@ void mouse(void*, CuCanvas c, const CuMouseEvent* e)
                     H->canvasCaptureMouse(c, 1);
                 }
             } else if (part == HBAR_TRACK) {
-                float totalW = contentWidth(v), vw = viewWidth(v);
-                CuRect th = thumbRect(hbarThumbTrack(v), false, vw, totalW, v.hscroll);
-                v.hscroll = std::clamp(v.hscroll + (e->pos.x < th.x ? -vw : vw), 0.f, std::max(0.f, totalW - vw));
+                Layout L = buildLayout(v);
+                CuRect th = hbarThumb(v, L);
+                float vw = hbarTrack(v, L).w;
+                v.hscroll = std::clamp(v.hscroll + (e->pos.x < th.x ? -vw : vw), 0.f, L.hmax);
                 syncEmbedBounds(v);
             }
             H->canvasInvalidate(c);
@@ -5967,15 +6901,38 @@ void mouse(void*, CuCanvas c, const CuMouseEvent* e)
             return;
         }
 
+        // the modulators' divider: drag it to resize the two sides, double-click to go back to the automatic width
+        if (hitDivider(v, e->pos)) {
+            v.focusSearch = nullptr;
+            if (e->kind == CU_MOUSE_DOUBLE) {
+                if (S.splitW > 0) {
+                    S.splitW = 0;
+                    saveSplitW();
+                    H->log(H, CU_LOG_INFO, "divider: back to the automatic width");
+                    clampHScroll(v);
+                    syncEmbeds(v);
+                }
+            } else if (e->kind == CU_MOUSE_DOWN) {
+                endDrag(v);
+                Layout L = buildLayout(v);
+                v.drag.on = true; v.drag.divider = true; v.drag.dividerGrab = e->pos.x - L.splitX;
+                H->canvasCaptureMouse(c, 1);
+                H->canvasSetCursor(c, 4);
+            }
+            if (viewAlive(&v)) H->canvasInvalidate(c);
+            return;
+        }
+
         // a row's header (follow / close) and the add-row button
         if (rowsUi()) {
             int hr = -1;
-            bool close = false, qc = false;
-            if (hitHeader(v, e->pos, hr, close, &qc)) {
+            bool close = false, qc = false, mod = false;
+            if (hitHeader(v, e->pos, hr, close, &qc, &mod)) {
                 v.focusSearch = nullptr;
                 if (e->kind == CU_MOUSE_DOWN) {
                     if (close) closeRow(hr), rebuildModel(modelCanvas(), /*allowEmbedSync=*/true);
                     else if (qc) setTqcOpen(hr, !M.rows[hr].qcOpen, "the row header's QC button");
+                    else if (mod) setModBelow(hr, !M.rows[hr].modBelow, "the row header's Mod button");
                     else selectRow(hr);
                 }
                 H->canvasInvalidate(c);
@@ -6005,7 +6962,7 @@ void mouse(void*, CuCanvas c, const CuMouseEvent* e)
         v.focusSearch = nullptr;
         RowEntry re{};
         if (!hitRowEntry(v, e->pos, re)) { clearSelection(); if (prevFocus) H->canvasInvalidate(c); return; }
-        if (re.kind == RowKind::Note) { clearSelection(); if (prevFocus) H->canvasInvalidate(c); return; }
+        if (re.kind == RowKind::Note || re.kind == RowKind::Divider) { clearSelection(); if (prevFocus) H->canvasInvalidate(c); return; }
 
         if (re.kind == RowKind::Embed) {
             CuRect er = entryScreenRect(v, re);
@@ -6142,7 +7099,11 @@ void mouse(void*, CuCanvas c, const CuMouseEvent* e)
         int btn = hitCardButton(v, re, e->pos, &qh);
         // The selection stays while the buttons of the cards are used; a click on anything else of the rack clears it.
         if (btn == BTN_NAME || btn == BTN_STRIP_NAME) {
-            if (e->kind == CU_MOUSE_DOWN) { pressButton(v, re, btn, e->pos, e->modifiers); H->canvasInvalidate(c); invalidateAll(); }
+            if (e->kind == CU_MOUSE_DOWN) {
+                pressButton(v, re, btn, e->pos, e->modifiers);
+                H->canvasInvalidate(c);
+                invalidateAll();
+            }
             return;
         }
         if (btn != BTN_ACTIVE && btn != BTN_BYPASS && btn != BTN_SELECT && btn != BTN_EDITOR && btn != BTN_FOLD && btn != BTN_UNFOLD &&
@@ -6177,6 +7138,7 @@ void mouse(void*, CuCanvas c, const CuMouseEvent* e)
         if (cardQc(card)) { if (prevFocus) H->canvasInvalidate(c); return; }   // no list under the Quick Controls
         int p = rowAt(v, ci, entryScreenRect(v, re), e->pos);
         if (p < 0 || card.params[p].readOnly) { H->canvasInvalidate(c); return; }
+        ensureParamVal(card, card.params[p]);
         if (e->kind == CU_MOUSE_DOUBLE) {
             endDrag(v);
             oneShotEdit(c, card, card.params[p], card.params[p].info.defaultNormalized);
@@ -6233,7 +7195,7 @@ void mouse(void*, CuCanvas c, const CuMouseEvent* e)
         RowEntry re{};
         bool hit = hitRowEntry(v, e->pos, re);
         // Ctrl + wheel over a Quick Controls slot moves its parameter (as Ctrl + wheel over a list row does)
-        if (hit && (e->modifiers & CU_MOD_CTRL) && qcApi() && re.kind != RowKind::Tile) {
+        if (hit && (e->modifiers & CU_MOD_CTRL) && qcApi() && re.kind != RowKind::Tile && re.kind != RowKind::Divider) {
             Card& wc = M.cards[re.cardIdx];
             QcHit wh;
             CuRect er = entryScreenRect(v, re);
@@ -6243,6 +7205,7 @@ void mouse(void*, CuCanvas c, const CuMouseEvent* e)
                 if (wit != v.embeds.end() && stripOn(wit->second) && inside(stripRect(er), e->pos)) wh = hitQcStrip(stripRect(er), e->pos);
             }
             if (wh.slot >= 0) {
+                M.qcUi[wc.insert].sel = wh.slot;
                 const CuQcSlot& s = wc.qc[wh.slot];
                 if (Param* prm = (s.assigned && s.paramKnown && wc.active) ? findParam(wc.insert, s.paramId) : nullptr) {
                     prm->value = H->paramGet(wc.insert, prm->info.id);
@@ -6272,13 +7235,14 @@ void mouse(void*, CuCanvas c, const CuMouseEvent* e)
             bool horizontal = e->wheelX != 0 || (e->modifiers & CU_MOD_SHIFT) || !overList;
             if (horizontal) {
                 float d = e->wheelX != 0 ? -e->wheelX : e->wheelY;
-                v.hscroll = std::clamp(v.hscroll - d * 60.f, 0.f, maxHScroll(v));
+                v.hscroll = std::clamp(v.hscroll - d * 60.f, 0.f, buildLayout(v).hmax);
                 syncEmbedBounds(v);
             } else {
                 Card& card = M.cards[re.cardIdx];
                 int p = rowAt(v, re.cardIdx, entryScreenRect(v, re), e->pos);
                 if ((e->modifiers & CU_MOD_CTRL) && p >= 0) {
                     Param& prm = card.params[p];
+                    ensureParamVal(card, prm);
                     double step = prm.info.stepCount > 0 ? 1.0 / prm.info.stepCount : 0.01;
                     oneShotEdit(c, card, prm, prm.value + e->wheelY * step);
                 } else {
@@ -6489,6 +7453,31 @@ void timer(void*, CuCanvas c)
     if (M.dirty || M.needsMeasure) { rebuildModel(c, /*allowEmbedSync=*/true); return; }
     View& v = V(c);
     if (!ownsEmbeds(v)) return;       // a placeholder: nothing of the cards is on screen to keep current
+    if (v.heavyPending && H->canvasVisible(c)) {
+        v.deferHeavy = false;
+        if (v.isWindow && modUi()) {
+            syncModPanels(v);
+            if (!viewAlive(&v)) return;
+        }
+        if (embedApi() && H->canvasVisible(c)) {
+            if (reembedOneStep(v)) {
+                if (viewAlive(&v)) H->canvasInvalidate(c);
+                return;               // one embed per tick so WM_PAINT + unpark run before the next
+            }
+            if (!viewAlive(&v)) return;
+        }
+        v.heavyPending = false;
+        v.heavyTried.clear();
+        syncEmbeds(v);
+        if (viewAlive(&v)) H->canvasInvalidate(c);
+        return;
+    }
+    Layout L = buildLayout(v);
+    if (v.isWindow && modUi() && !v.deferHeavy && L.panels.size() != v.panels.size()) {   // a canvas not shown yet, a panel Cubase closed: opened now
+        syncModPanels(v, &L);
+        if (!viewAlive(&v)) return;
+        L = buildLayout(v);
+    }
     if (anyLearning()) {
         if (escPressedNow()) stopAllLearn("Esc");
         else pumpLearn();
@@ -6502,27 +7491,35 @@ void timer(void*, CuCanvas c)
         syncEmbeds(v);
         if (!viewAlive(&v)) return;
         H->canvasInvalidate(c);
+        L = buildLayout(v);
     }
     bool changed = false;
     bool widthGrew = false;
     double qcUs = 0;    // this tick's Quick Controls reads (cards in QC mode and strips on screen), measured
     int qcRead = 0;
+    auto entryRectIn = [&](RowKind kind, int ci, CuInsert ins, CuRect& out) -> bool {
+        for (const auto& re : L.entries) {
+            if (kind == RowKind::Card && re.kind == RowKind::Card && re.cardIdx == ci) { out = entryScreenRect(v, re); return true; }
+            if (kind == RowKind::Embed && re.kind == RowKind::Embed && re.insert == ins) { out = entryScreenRect(v, re); return true; }
+        }
+        return false;
+    };
     for (int ci = 0; ci < (int)M.cards.size(); ++ci) {
         Card& card = M.cards[ci];
         if (editorApi()) {
             bool shown = H->insertEditorShown(card.insert) != 0;
             if (shown != card.editorShown) { card.editorShown = shown; changed = true; }
         }
-        CuRect r = cardRect(v, ci);
-        bool onScreen = !(r.x > v.w || r.x + r.w < 0 || r.y > v.h || r.y + r.h < kAreaTop);   // also scrolled out of sight vertically
+        CuRect r{};
+        entryRectIn(RowKind::Card, ci, nullptr, r);
+        bool onScreen = r.w > 0.f && !(r.x > v.w || r.x + r.w < 0 || r.y > v.h || r.y + r.h < kAreaTop);   // also scrolled out of sight vertically
         auto eit = v.embeds.find(card.insert);
         // The strip belongs to the embed item, not to the card: a wide plug-in can leave the card off screen with the
         // strip in view (refresh it), or the other way round (do not read it).
         bool strip = false;
         if (eit != v.embeds.end() && stripOn(eit->second)) {
-            RowEntry ee{};
-            if (findEmbedEntry(v, card.insert, ee)) {
-                CuRect er = entryScreenRect(v, ee);
+            CuRect er{};
+            if (entryRectIn(RowKind::Embed, -1, card.insert, er)) {
                 strip = !(er.x > v.w || er.x + er.w < 0 || er.y > v.h || er.y + er.h < kAreaTop);
             }
         }
@@ -6556,6 +7553,7 @@ void timer(void*, CuCanvas c)
             if (pi < 0 || pi >= (int)card.params.size()) break;
             Param& p = card.params[pi];
             if (paramDrag(v.drag) && v.drag.insert == card.insert && v.drag.paramId == p.info.id) continue;
+            ensureParamVal(card, p);
             double val = H->paramGet(card.insert, p.info.id);
             if (std::fabs(val - p.value) > 1e-6) {
                 p.value = val;
@@ -6567,12 +7565,13 @@ void timer(void*, CuCanvas c)
     }
     // The rows' track Quick Controls drawers on screen: their slots, learn and values are read again (values change without an event).
     if (tqcApi()) {
-        Layout L = buildLayout(v);
+        bool sharedActValid = false;
+        int32_t sharedAct = 0;
         for (const Drawer& d : L.drawers) {
             if (d.rect.y > v.h || d.rect.y + d.rect.h < kAreaTop) continue;
             LARGE_INTEGER q0; QueryPerformanceCounter(&q0);
             ++qcRead;
-            if (readTrackQc(M.rows[d.row])) changed = true;
+            if (readTrackQc(M.rows[d.row], &sharedActValid, &sharedAct)) changed = true;
             LARGE_INTEGER q1; QueryPerformanceCounter(&q1);
             qcUs += (double)(q1.QuadPart - q0.QuadPart) * 1e6 / (double)qpcFreq().QuadPart;
         }
@@ -6591,11 +7590,12 @@ void resized(void*, CuCanvas c, float w, float h)
 {
     View& v = V(c);
     v.w = w; v.h = h;
-    v.hscroll = std::clamp(v.hscroll, 0.f, maxHScroll(v));
+    clampHScroll(v);
     v.vscroll = std::clamp(v.vscroll, 0.f, maxVScroll(v));
     for (int ci = 0; ci < (int)M.cards.size(); ++ci)
         if (v.cv.count(M.cards[ci].insert)) cardView(v, ci);
     if (!v.embeds.empty()) syncEmbeds(v);
+    else syncModPanels(v);            // the panels fill their side: they follow the width
 }
 
 void created(void*, CuCanvas c)
@@ -6607,6 +7607,7 @@ void created(void*, CuCanvas c)
     H->canvasSetData(c, v);
     g_views.push_back(v);
     v->isWindow = CU_HOST_HAS_FN(H, canvasFloatWindow) && H->canvasFloatWindow(c) != nullptr;   // known from `created` on
+    v->deferHeavy = v->isWindow;        // paint the window's first frame before opening Modulators panels & embeds
     v->activeAt = nowMs();
     v->owner = wantsOwnership(*v);      // a Lower Zone view made while the window is open starts as the placeholder
     if (visApi()) H->canvasSetVisibilityCallback(c, onCanvasVis, nullptr);
@@ -6629,6 +7630,7 @@ void destroyed(void*, CuCanvas c)
     endDrag(*v);
     stopAllLearn("the card view was destroyed");
     closeAllEmbedsSilent(*v);
+    closeModPanels(*v, "the view was destroyed");
     g_views.erase(std::remove(g_views.begin(), g_views.end(), v), g_views.end());
     bool wasWindow = v->isWindow;
     H->canvasSetData(c, nullptr);
@@ -6655,6 +7657,7 @@ extern "C" CU_EXPORT int CubaysModMain(const CuHost* host)
     g_views.clear();
     g_rowsUiBuilt = false;
     M.fixedBodyW = fixedBodyW;
+    loadSplitW();                       // the divider and the modulators' placement (a row starts with the last placement chosen)
     Row first;                          // one row, the one that follows the selection; it takes the selected track at the first rebuild
     first.id = M.nextRowId++;
     M.rows.push_back(first);
@@ -6692,6 +7695,7 @@ extern "C" CU_EXPORT void CubaysModExit(void)
         if (visApi()) H->canvasSetVisibilityCallback(v.canvas, nullptr, nullptr);
         endDrag(v);
         closeAllEmbedsSilent(v);
+        closeModPanels(v, "the mod unloads");
     });
     M.remembered.clear();
     if (H && M.token) H->unsubscribe(M.token);

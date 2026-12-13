@@ -2,6 +2,107 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 # Changelog
 
+## 0.16.2 - 2026-12-13
+
+### Fixed
+- Stop retrying a remembered plug-in embed on every window open or close after it fails to embed, and clear its pending flag once re-embedded
+
+## 0.16.1 - 2026-12-13
+
+### Changed
+- Open and close the Insert Rack window immediately: load folded cards lazily, reuse unchanged card data across refreshes, and open Modulators panels and remembered embedded plug-ins left-to-right after the first paint
+- Reduce per-tick work in open Quick Controls drawers by sharing the global active state across drawers and caching static factory-defaults availability
+
+### Fixed
+- Select the Quick Controls slot when stepping its value with Ctrl+wheel on a track Quick Controls drawer, card, or embed strip
+
+## 0.16.0 - 2026-12-13
+
+### Changed
+- Show "Shown in the active project" without the window icon in an inactive project's Lower Zone placeholder when the Insert Rack window is not open
+
+### Added
+- Add an "Always on Top" option to the settings menu (default on, remembered across sessions): when ticked, the Insert Rack window stays above Cubase's windows without floating over other apps or adding a taskbar button; when unticked, it behaves as an ordinary window that can go behind the project window (needs Cubays 0.15.0 or newer; hidden on an older core)
+
+### Fixed
+- Keep the Lower Zone row inset consistent whether or not a plug-in GUI is embedded, so cards no longer shift when opening or closing an embed
+
+## 0.15.1 - 2026-12-13
+
+### Fixed
+- Inset an embedded insert's frame in the Lower Zone from the edges, toolbar and scrollbar so it reads as a box like in the window
+
+## 0.15.0 - 2026-12-13
+
+### Added
+- Add the Quick Controls on / off button to each row's Quick Controls drawer, first in the header next to Learn, as in the Inspector: it is one setting for every track, so all drawers and the Inspector's button show and switch it together (needs Cubays 0.11.0 or newer; hidden on an older core)
+
+### Fixed
+- Stop the Lower Zone Insert Rack of a project that is not the active one taking over the cards, the plug-in GUIs and learn even when it is the only Insert Rack view: it shows its placeholder and the cards stay with the active project
+
+## 0.14.0 - 2026-12-12
+
+### Changed
+- Wrap an embedded insert's strip card and its GUI in one frame, so the pair reads as one unit (folded cards and inserts that are not embedded look as before); the frame is the same in the window and in the Lower Zone, and the selection border and drag work as before
+
+### Added
+- Draw a separator line between a row's QC drawer and the inserts above it, the way Cubase separates its panels
+
+## 0.13.0 - 2026-12-12
+
+### Changed
+- Show each row's modulators as Cubase's own Modulators panel, pinned to the row's track: the toolbar, the cards with their GUIs, Add Modulator, the card menus, rename, drag reorder, the connections and learn are all Cubase's, and the panel's open-in-window button opens Cubase's Modulators window. The panel sits beside the inserts (right of the divider) or under them ("Mod"), fills the rest of the row and scrolls its cards sideways (wheel included)
+- Show the panel in both rows when a track is in two rows
+- Give the inserts the row's only sideways scrollbar; under the inserts, the modulators no longer scroll sideways with them
+- Needs Cubays 0.14.0 for the modulators; on an older core the rows show no modulators
+
+### Removed
+- Drop the rack's own modulator cards, the "+" tile, and the card footer's learn "+" and "Connections..." button (the panel has Cubase's own)
+
+## 0.12.0 - 2026-12-12
+
+### Added
+- Put a row's modulators in a row under its inserts instead of beside them: the "Mod" button in the row header (under QC, lit while they are below) or "Modulators below" in the row's right-click menu. A row under the inserts has no divider and scrolls sideways with them; the next rows and the next session start with the last placement you chose
+
+## 0.11.0 - 2026-12-12
+
+### Added
+- Drag the divider between the inserts and the modulators (the line with the "Modulators" label, in the Insert Rack window) to set how much of the row each side gets, with the size-we cursor on it; double-click it to go back to the automatic width. The width is kept across closing the window and restarting Cubase
+- Give each side its own sideways scrolling and scrollbar: the inserts scroll under the divider's left, the modulators on its right, whichever side overflows shows its bar
+
+### Changed
+- Stand the divider at the same place in every row, and cut each side's cards at it (they slid across it before); the automatic width is what the inserts need, but the modulators keep a share of the row when the inserts are wider than the window
+
+## 0.10.0 - 2026-12-10
+
+### Added
+- Add the Inspector's other Quick Controls header buttons to a row's Quick Controls drawer: Get Default QCs from Plug-in (only on a track whose instrument has factory Quick Controls; it puts the plug-in's own 8 back), Read all (R) and Write all (W), each following Cubase's own state both ways
+
+### Changed
+- Show Cubase's own tooltip on the drawer's Remove all button ("Remove All QC Assignments", it was the mod's own wording), and on the new buttons: "Get Default QCs from Plug-in", "Read Automation", "Write Automation"
+- Needs Cubays 0.11.0 for the three new buttons; on an older core the drawer has Learn and Remove all only
+
+## 0.9.0 - 2026-12-05
+
+### Added
+- Show each row's track modulators in the Insert Rack window, after its insert cards: a thin "Modulators" divider, one card per modulator, and a "+" tile that opens Cubase's modulator selector on the first free slot; it works for every row's track, whether or not it is selected in Cubase
+- Fold, frame, switch on / off and bypass a modulator card like an insert card; unfolded, the card holds the modulator's own GUI, folded it is a narrow strip, and a modulator you add starts unfolded
+- Replace or remove a modulator from the menu on its card (the arrow), and drag a card by its name onto another modulator card to reorder them
+- Open Cubase's own Modulators window for the row's track with the "Connections..." button on a card, to see and edit the connections there
+- Connect a modulator to a parameter with the "+" at the left of its card's footer: it starts Cubase's modulation learn from that modulator, the next parameter you touch on the track (in Cubase, a plug-in GUI in the rack, MixConsole) is connected, and the "+" is lit until then; click it again to stop
+- Show no divider and no "+" tile on a track without modulators (MIDI, VCA and folder tracks)
+
+### Changed
+- Needs Cubays 0.10.0 for the modulators; on an older core the rows look as in 0.8.1. The Lower Zone shows no modulators (too little room)
+
+## 0.8.1 - 2026-12-05
+
+### Added
+- Show a window icon under the Lower Zone's "Opened in a window" and "Shown in another project window" notes: click it to bring the Insert Rack window to the front, or to show the cards in this view
+
+### Changed
+- Wrap each row of the Insert Rack window, each card and each embedded plug-in GUI in a rectangular frame, like Cubase's own panels; the selected row's frame is lighter
+
 ## 0.8.0 - 2026-12-04
 
 ### Added
