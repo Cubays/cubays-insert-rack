@@ -1,0 +1,549 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Insert Rack - every insert of a track as cards in Cubase's Lower Zone</title>
+<meta name="description" content="Insert Rack adds an Inserts tab to Cubase's Lower Zone: one card per plug-in with power, bypass and editor buttons and a searchable parameter list, an optional window with several tracks, Quick Controls and Modulators.">
+<meta property="og:title" content="Insert Rack - every insert of a track as cards in Cubase's Lower Zone">
+<meta property="og:description" content="See a track's whole insert chain at once, edit values on the cards, and open the rack in a window with one row per track.">
+<meta property="og:image" content="https://cubays.github.io/cubays-insert-rack/media/chain-poster.webp">
+<meta property="og:url" content="https://cubays.github.io/cubays-insert-rack/">
+<style>
+:root{
+  --bg:#111316; --panel:#181b1f; --panel2:#1f2328; --line:#2c3238; --text:#e8eaed; --muted:#9aa3ad;
+  --accent:#f0a63a; --accent-ink:#1a1306; --good:#7cc7a0;
+  --maxw:1080px; --r:10px;
+  --font:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue","Noto Sans","PingFang SC","Microsoft YaHei",sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.55 var(--font)}
+a{color:var(--accent);text-underline-offset:3px}
+a:hover{text-decoration-thickness:2px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.wrap{max-width:var(--maxw);margin:0 auto;padding:0 20px}
+
+/* top bar */
+.top{position:sticky;top:0;z-index:20;background:rgba(17,19,22,.92);backdrop-filter:blur(6px);border-bottom:1px solid var(--line)}
+.top .wrap{display:flex;align-items:center;gap:14px;height:52px}
+.brand{font-weight:700;letter-spacing:.01em;color:var(--text);text-decoration:none}
+.ver{font:12px var(--mono);color:var(--muted);border:1px solid var(--line);border-radius:99px;padding:2px 8px}
+.spacer{flex:1}
+.toplink{font-size:14px;color:var(--muted);text-decoration:none}
+.toplink:hover{color:var(--text)}
+
+/* hero */
+.hero{padding:44px 0 36px}
+.hero .wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:36px;align-items:center}
+h1{font-size:clamp(30px,4.6vw,46px);line-height:1.12;margin:0 0 14px;letter-spacing:-.01em}
+h1,h2{text-wrap:balance}
+.lead{font-size:18px;color:#cfd4da;margin:0 0 22px}
+.cta{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.btn{display:inline-block;background:var(--accent);color:var(--accent-ink);font-weight:650;text-decoration:none;padding:11px 18px;border-radius:8px;border:0}
+.btn:hover{filter:brightness(1.08)}
+.btn.ghost{background:transparent;color:var(--text);border:1px solid var(--line)}
+.btn.ghost:hover{border-color:var(--muted)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 0}
+.chip{font:12.5px var(--mono);color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:3px 8px;white-space:nowrap}
+.chip.key{color:var(--text);background:var(--panel2)}
+
+/* demo player */
+.demo{margin:0;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+.frame{position:relative;background:#0c0d0f;aspect-ratio:900/514}
+.frame video{display:block;width:100%;height:100%;object-fit:contain}
+.bigplay{position:absolute;inset:0;margin:auto;width:64px;height:64px;border-radius:50%;border:0;background:rgba(240,166,58,.94);color:var(--accent-ink);cursor:pointer;display:none;place-items:center}
+.demo.paused .bigplay{display:grid}
+.bigplay svg{width:26px;height:26px;margin-left:3px}
+.bar{display:flex;align-items:center;gap:10px;padding:8px 12px;border-top:1px solid var(--line)}
+.pp{width:32px;height:32px;border-radius:6px;border:1px solid var(--line);background:var(--panel2);color:var(--text);cursor:pointer;display:grid;place-items:center;flex:none}
+.pp svg{width:14px;height:14px}
+.pp .i-pause{display:none}
+.demo:not(.paused) .pp .i-play{display:none}
+.demo:not(.paused) .pp .i-pause{display:block}
+.scrub{flex:1;min-width:0;accent-color:var(--accent);height:24px;margin:0}
+.time{font:12px var(--mono);color:var(--muted);min-width:70px;text-align:right}
+.cues{list-style:none;margin:0;padding:6px 10px 12px;display:grid;gap:2px}
+.cues button{width:100%;display:flex;gap:10px;align-items:baseline;text-align:left;background:transparent;border:0;border-left:3px solid transparent;color:var(--muted);padding:5px 8px;font:14px/1.4 var(--font);cursor:pointer;border-radius:0 6px 6px 0}
+.cues button b{font:600 12px var(--mono);color:var(--muted);min-width:1.4em}
+.cues button:hover{color:var(--text)}
+.cues button.on{color:var(--text);background:var(--panel2);border-left-color:var(--accent)}
+.cues button.on b{color:var(--accent)}
+.cap{font-size:13.5px;color:var(--muted);margin:8px 2px 0}
+
+/* sections */
+section{padding:58px 0;border-top:1px solid var(--line)}
+.kicker{font:600 12px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--accent);margin:0 0 8px}
+h2{font-size:clamp(24px,3.2vw,32px);line-height:1.18;margin:0 0 12px;letter-spacing:-.005em}
+h3{font-size:18px;margin:0 0 8px}
+p{margin:0 0 12px}
+.sub{color:var(--muted);max-width:60ch}
+.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:36px;align-items:start}
+.split.flip{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}
+.split.flip .text{order:2}
+.text p{max-width:56ch}
+
+/* steps */
+.steps{list-style:none;margin:18px 0 0;padding:0;display:grid;gap:14px;counter-reset:s}
+.steps li{display:grid;grid-template-columns:34px 1fr;gap:12px;counter-increment:s}
+.steps li::before{content:counter(s);width:30px;height:30px;border-radius:50%;border:1px solid var(--accent);color:var(--accent);display:grid;place-items:center;font:600 14px var(--mono)}
+.steps strong{display:block}
+.steps span{color:var(--muted);font-size:15px}
+kbd,.path{font:13px var(--mono);background:var(--panel2);border:1px solid var(--line);border-radius:5px;padding:1px 6px;white-space:nowrap}
+.menu-card{margin:0;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:12px;justify-self:start}
+.menu-card img{display:block;width:100%;max-width:380px;height:auto;border-radius:6px}
+
+/* gesture tabs */
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}
+.tabs button{background:var(--panel);border:1px solid var(--line);color:var(--muted);border-radius:8px;padding:8px 14px;font:600 14px var(--font);cursor:pointer;text-align:left}
+.tabs button[aria-selected="true"]{background:var(--panel2);color:var(--text);border-color:var(--accent)}
+.gesture-text{min-height:5.6em;margin-bottom:12px}
+.gesture-text p{max-width:62ch}
+
+/* before / after */
+.ba{position:relative;border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:#0c0d0f;touch-action:pan-y}
+.ba img{display:block;width:100%;height:auto}
+.ba .after{position:absolute;inset:0;clip-path:inset(0 0 0 var(--pos,50%))}
+.ba .tag{position:absolute;top:10px;font:600 12px var(--mono);padding:3px 9px;border-radius:5px;background:rgba(10,11,13,.82);color:var(--text);border:1px solid var(--line)}
+.ba .tag.l{left:10px}.ba .tag.r{right:10px;border-color:var(--accent);color:var(--accent)}
+.ba .handle{position:absolute;top:0;bottom:0;left:var(--pos,50%);width:2px;background:var(--accent);transform:translateX(-1px);pointer-events:none}
+.ba .handle::after{content:"";position:absolute;top:50%;left:50%;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 4px rgba(17,19,22,.7)}
+.ba input[type=range]{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:ew-resize;margin:0}
+.ba:focus-within .handle::after{outline:2px solid #fff}
+.ba-btns{display:flex;gap:8px;margin-top:10px}
+.ba-btns button{flex:1;background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:9px;font:600 14px var(--font);cursor:pointer}
+.ba-btns button[aria-pressed="true"]{border-color:var(--accent);background:var(--panel2)}
+
+/* also handy */
+.handy{display:grid;grid-template-columns:1fr 1fr;gap:28px}
+.handy .block h3{margin-top:14px}
+.handy .block p{color:#cfd4da}
+
+/* table */
+.tbl{width:100%;border-collapse:collapse;font-size:15px;margin:8px 0 18px}
+.tbl th,.tbl td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+.tbl th{font:600 12px var(--mono);color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.tbl td:first-child{white-space:nowrap}
+.tbl .def{font-family:var(--mono);color:var(--muted);white-space:nowrap}
+ul.nots{margin:0 0 6px;padding-left:20px;color:#cfd4da}
+ul.nots li{margin:5px 0}
+
+/* get it */
+.get{text-align:center;padding:64px 0}
+.get .cta{justify-content:center;margin-top:18px}
+.req{color:var(--muted);font-size:14.5px;margin-top:16px}
+
+details{border:1px solid var(--line);border-radius:var(--r);background:var(--panel);padding:2px 16px;margin-top:8px}
+summary{cursor:pointer;padding:12px 0;color:var(--muted);font-weight:600}
+details p{color:var(--muted);font-size:14.5px}
+footer{border-top:1px solid var(--line);padding:26px 0 40px;color:var(--muted);font-size:13.5px}
+footer p{max-width:80ch}
+
+/* vst-history additions */
+.ba .tag{top:auto;bottom:10px}
+.handy{column-gap:28px;row-gap:0;grid-template-rows:auto auto auto auto}
+.handy .block{display:grid;grid-template-rows:subgrid;grid-row:span 4;min-width:0;align-content:start}
+.menu-card.wide img{max-width:560px}
+.note-frame{min-height:200px;align-self:stretch;background:#0c0d0f;border:1px solid var(--line);border-radius:var(--r);display:grid;place-content:center;gap:10px;padding:18px;text-align:center}
+.note-frame .entry{font:600 clamp(15px,2.2vw,22px) var(--mono);color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:12px 16px;overflow-wrap:anywhere}
+.note-frame .entry em{font-style:normal;color:var(--accent)}
+.note-frame .entry.row{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap}
+.note-frame .cap{margin:0}
+code{font:13px var(--mono);background:var(--panel2);border:1px solid var(--line);border-radius:5px;padding:1px 6px;overflow-wrap:anywhere}
+
+@media (max-width:820px){
+  .handy .block:first-child{margin-bottom:32px}
+  .hero .wrap,.split,.split.flip,.handy{grid-template-columns:minmax(0,1fr)}
+  .hero .wrap{gap:24px}
+  .split .media,.split.flip .media{order:-1}
+  .split.flip .text{order:0}
+  .menu-card{justify-self:stretch}
+  section{padding:44px 0}
+  .top .wrap{gap:10px}
+  .toplink.hide-s{display:none}
+  .tbl td:first-child{white-space:normal}
+  .chip,kbd,.path{white-space:normal}
+  .tbl{font-size:14px}
+  .tbl th,.tbl td{padding:8px 6px}
+}
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  *{transition:none!important;animation:none!important}
+}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="#top">Insert Rack</a><span class="ver">1.0.1</span>
+    <span class="spacer"></span>
+    <a class="toplink hide-s" href="https://github.com/Cubays/cubays-insert-rack#readme">README</a>
+  </div>
+</header>
+
+<main id="top">
+
+<!-- 1. hero -->
+<div class="hero">
+  <div class="wrap">
+    <div>
+      <h1>See a track's whole insert chain at once.</h1>
+      <p class="lead">
+        Insert Rack adds an Inserts tab to Cubase's Lower Zone: one card per plug-in, with its power, bypass and editor buttons and either its Quick Controls or a searchable list of every parameter. Drag a value right on the card. Open the rack in its own window for several tracks at once, each with its Quick Controls and Modulators.
+      </p>
+      <div class="cta">
+        <a class="btn" href="#switch-on">How to switch it on</a>
+        <a class="btn ghost" href="#get">Get Insert Rack</a>
+      </div>
+      <div class="chips" aria-hidden="false">
+        <span class="chip">Cubase 16.0.5</span><span class="chip">Cubays mod</span><span class="chip">VST3 inserts</span>
+      </div>
+    </div>
+    <figure class="demo paused" data-clip="chain" id="hero-demo">
+      <div class="frame">
+        <video muted loop playsinline preload="metadata" poster="media/chain-poster.webp" aria-label="Recording of Cubase's Lower Zone: clicking Audio 02, Audio 03 and Audio 01 in the track list shows each track's insert chain as cards in the Inserts tab."><source src="media/chain.mp4" type="video/mp4"></video>
+        <button class="bigplay" type="button" aria-label="Play"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M7 4.5v15l13-7.5z"/></svg></button>
+      </div>
+    </figure>
+  </div>
+</div>
+
+<!-- 2. switch it on -->
+<section id="switch-on">
+  <div class="wrap split">
+    <div class="text">
+      <p class="kicker">1 · Switch it on</p>
+      <h2>Install it, open the Inserts tab</h2>
+      <p class="sub">Needs Cubase 16.0.5 (a licensed copy) and Cubays (see the README for the minimum version).</p>
+      <ol class="steps">
+        <li><div>
+          <strong>Install the zip</strong>
+          <span>Open <span class="path">Settings &gt; Mods</span> (or the Lower Zone <span class="path">Mods</span> tab), click <span class="path">Install .zip</span> and pick the Insert Rack release zip, or unpack it into the Cubays mods folder. Once it is installed, the <span class="path">Introduction</span> button on its card opens this page; that button needs Cubays 1.0.0.</span>
+        </div></li>
+        <li><div>
+          <strong>Open the tab</strong>
+          <span>In the Project window's Lower Zone, open the new <span class="path">Inserts</span> tab, next to Modulators.</span>
+        </div></li>
+        <li><div>
+          <strong>Try it</strong>
+          <span>Select a track that has plug-ins in its inserts. Its chain appears as cards; click a card's chevron to unfold it.</span>
+        </div></li>
+      </ol>
+    </div>
+    <figure class="media menu-card wide">
+      <img src="media/settings-card.webp" width="752" height="452" loading="lazy" alt="Cubase's Settings, Mods page with the Insert Rack card expanded: version 1.0.1, its description, a reload button, its power switch, the Auto update switch, the Settings heading with the Cards start folded switch, the Introduction button and the Changelog switch.">
+      <figcaption class="cap">The Insert Rack card in <span class="path">Settings &gt; Mods</span> once it is running. <span class="path">Introduction</span> opens this page.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<!-- 3. gestures -->
+<section id="gestures">
+  <div class="wrap">
+    <p class="kicker">2–8 · The main gestures</p>
+    <h2>Follow, filter, edit, embed, then the window</h2>
+    <p class="sub">The first four work on the cards in the Lower Zone. The last three need the Insert Rack window, which the arrow button at the right end of the toolbar opens.</p>
+    <div class="tabs" role="tablist" aria-label="Gestures" style="margin-top:18px">
+      <button type="button" role="tab" id="tab-chain" aria-selected="true" data-clip="chain">2 · Follow a track</button>
+      <button type="button" role="tab" id="tab-search" aria-selected="false" data-clip="search">3 · List and search</button>
+      <button type="button" role="tab" id="tab-edit" aria-selected="false" data-clip="edit">4 · Edit a value</button>
+      <button type="button" role="tab" id="tab-embed" aria-selected="false" data-clip="embed">5 · Embed the GUI</button>
+      <button type="button" role="tab" id="tab-rows" aria-selected="false" data-clip="rows">6 · Rows</button>
+      <button type="button" role="tab" id="tab-qc" aria-selected="false" data-clip="qc">7 · Quick Controls</button>
+      <button type="button" role="tab" id="tab-mod" aria-selected="false" data-clip="mod">8 · Modulators</button>
+    </div>
+    <div class="split" role="tabpanel" aria-live="polite">
+      <div class="text">
+        <div class="gesture-text" data-for="chain">
+          <h3>Follow a track</h3>
+          <p>The Lower Zone shows the insert chain of the selected track from left to right, one card per plug-in. Each card has <strong>Active</strong>, <strong>Bypass</strong> and <strong>Editor</strong> buttons. Select another track in Cubase and the cards change with it.</p>
+          <div class="chips"><span class="chip key">click a track</span><span class="chip">Active</span><span class="chip">Bypass</span><span class="chip">Editor</span></div>
+        </div>
+        <div class="gesture-text" data-for="search" hidden>
+          <h3>List and search</h3>
+          <p>A card shows the plug-in's own Quick Controls (<strong>QC</strong>) or every parameter as a <strong>List</strong>. Each row has a knob, the name and the value as the plug-in formats it. Type in the search field to filter the list by name; Esc clears it, Enter or Tab leaves the field.</p>
+          <div class="chips"><span class="chip key">QC / List</span><span class="chip key">search</span><span class="chip">Esc clears</span></div>
+        </div>
+        <div class="gesture-text" data-for="edit" hidden>
+          <h3>Edit a value</h3>
+          <p>Drag a row up or down to change its value, with Shift for fine steps. Double-click it to reset to the plug-in's default; Ctrl + wheel steps the value, and the wheel alone scrolls the list. Edits go through Cubase's own component handler, so they write automation in Write mode, land in the undo history and move the plug-in's own window. Read-only parameters, such as meters, are listed but cannot be edited.</p>
+          <div class="chips"><span class="chip key">drag</span><span class="chip key">Shift = fine</span><span class="chip key">double-click</span><span class="chip">Ctrl + wheel</span></div>
+        </div>
+        <div class="gesture-text" data-for="embed" hidden>
+          <h3>Embed the plug-in's GUI</h3>
+          <p>Ctrl+click the Editor button on a card's folded strip and the plug-in's own GUI opens beside the strip, inside the rack; the card stays folded. Unfolding the card puts its body back between the header and the GUI. In the window, a GUI stays open in its row while you switch tracks.</p>
+          <div class="chips"><span class="chip key">Ctrl+click Editor</span><span class="chip">folded strip</span></div>
+        </div>
+        <div class="gesture-text" data-for="rows" hidden>
+          <h3>Rows: one track per row</h3>
+          <p>In the Insert Rack window the cards can sit in several rows, one track per row. <strong>Add row</strong> adds a row that shows the currently selected track. The row with the lit header follows Cubase's track selection; the other rows stay on their tracks. Click another row's header to hand the following to it. Close a row with the cross on its header (or right-click &gt; Delete row).</p>
+          <div class="chips"><span class="chip key">Add row</span><span class="chip">lit row follows</span><span class="chip">cross closes</span></div>
+        </div>
+        <div class="gesture-text" data-for="qc" hidden>
+          <h3>Track Quick Controls</h3>
+          <p>The <strong>QC</strong> button on a row's header opens a drawer with the 8 Quick Controls of that row's track, the Inspector's own, not a plug-in's. Click an empty slot's plus, or press <strong>Learn</strong>, and touch a parameter on a card to assign it. Drag a slot's knob or value to change it (Shift = fine, Ctrl + wheel steps). The trash can clears all slots after a question. Edits write automation in Write mode.</p>
+          <div class="chips"><span class="chip key">QC</span><span class="chip key">Learn</span><span class="chip">trash can</span></div>
+        </div>
+        <div class="gesture-text" data-for="mod" hidden>
+          <h3>Modulators in the row</h3>
+          <p>Each row shows Cubase's own Modulators panel for its track, right of the inserts. Add Modulator, the modulator cards and their connections work as in Cubase. The <strong>Mod</strong> button on the row header puts the panel under the inserts instead. Drag the divider to give the inserts or the panel more room; double-click it for the automatic width.</p>
+          <div class="chips"><span class="chip key">Mod</span><span class="chip">drag the divider</span></div>
+        </div>
+
+    <div id="gesture-cues"></div>
+    <p class="cap" style="margin-top:18px">Recorded in Cubase 16.0.5 with Insert Rack 1.0.1. Click a step to jump to it.</p>
+      </div>
+      <div class="media">
+        <figure class="demo paused" data-clip="chain" id="gesture-demo">
+          <div class="frame">
+            <video muted loop playsinline preload="none" poster="media/chain-poster.webp" aria-label="Recording of Cubase with Insert Rack."><source src="media/chain.mp4" type="video/mp4"></video>
+            <button class="bigplay" type="button" aria-label="Play"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M7 4.5v15l13-7.5z"/></svg></button>
+          </div>
+        </figure>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 4. also handy -->
+<section id="handy">
+  <div class="wrap">
+    <p class="kicker">9–10 · Also handy</p>
+    <h2>Fold and select cards, switch between window and Lower Zone</h2>
+    <div class="handy">
+      <div class="block">
+        <div class="note-frame">
+          <div class="entry"><em>&rsaquo;</em> chevron <em>&rarr;</em> folded strip</div>
+          <p class="cap">A folded card keeps power, bypass, Editor and the plug-in chooser on a narrow strip. No clip: the strips are the cards on the right of the Compressor in the clips above.</p>
+        </div>
+        <h3>9 · Fold and select</h3>
+        <p>A card's chevron folds it to a strip and unfolds it again; a card keeps its state when you switch tracks, until the project changes. Click a card's name to select it, Ctrl+click to add or remove one, Shift+click to select from the last clicked. Power, bypass or the chevron of a card in a selection of two or more applies to all of them.</p>
+        <div class="chips"><span class="chip key">chevron</span><span class="chip key">Ctrl+click</span><span class="chip key">Shift+click</span></div>
+      </div>
+      <div class="block">
+        <div class="note-frame">
+          <div class="entry">Opened in a window</div>
+          <div class="entry"><em>Bring back</em></div>
+          <p class="cap">What the Lower Zone shows while the window has the cards.</p>
+        </div>
+        <h3>10 · Window or Lower Zone</h3>
+        <p>One view owns the cards at a time: the window while it is open, otherwise the Lower Zone. The toolbar's arrow button opens the window and, pressed again, closes it, as does the arrow at the right end of the window's own toolbar. The Lower Zone then says <strong>Opened in a window</strong> and offers <strong>Bring back</strong>. Settings &gt; Key Commands &gt; Cubays has <strong>Insert Rack - Open / close window</strong>; it has no default key, so bind one.</p>
+        <div class="chips"><span class="chip key">toolbar arrow</span><span class="chip key">Bring back</span><span class="chip">key command</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 5. settings and limits -->
+<section id="settings">
+  <div class="wrap">
+    <p class="kicker">Settings and limits</p>
+    <h2>One setting, and what it does not do</h2>
+    <p class="sub"><span class="path">Settings &gt; Mods &gt; Insert Rack &gt; Cards start folded</span> sets the state of cards you have not folded or unfolded yourself (default: folded). The width of a card is <code>cardWidth</code> in the mod's settings file <code>insert-rack.json</code> (250 in the README).</p>
+    <ul class="nots">
+      <li>VST3 inserts on audio-type channels (audio, instrument, group, FX). MIDI tracks are not shown.</li>
+      <li>A plug-in without a VST3 edit controller gets a card with no parameter list.</li>
+      <li>Read-only parameters (meters, gain-reduction readouts) are listed but cannot be edited.</li>
+      <li>A plug-in has one GUI. If the same track sits in two rows, only the first row embeds it and the other says "Open in row N".</li>
+      <li>The window does no automatic sizing: plug-ins keep the size they have, and what does not fit is cut off (the rows scroll up and down when they do not fit).</li>
+      <li>The Lower Zone has no Quick Controls drawer and no modulators; both are in the window.</li>
+      <li>Closing or switching the project goes back to one row. The README lists the rest of the limits.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- 6. get it -->
+<section id="get" class="get">
+  <div class="wrap">
+    <h2>Get Insert Rack</h2>
+    <p class="sub" style="margin-inline:auto">Open source (GPLv3). Download the zip from the latest release, then follow the steps above.</p>
+    <div class="cta">
+      <a class="btn" href="https://github.com/Cubays/cubays-insert-rack/releases/latest">Download the zip</a>
+      <a class="btn ghost" href="https://github.com/Cubays/cubays-insert-rack#readme">Read the README</a>
+    </div>
+    <p class="req">Needs Cubase 16.0.5 (licensed) and Cubays. Found a problem? <a href="https://github.com/Cubays/cubays-insert-rack/issues">Open an issue</a>.</p>
+  </div>
+</section>
+
+<section style="padding:0 0 40px;border-top:0">
+  <div class="wrap">
+    <details>
+      <summary>About the pictures</summary>
+      <p>All recordings and pictures are screen captures of Cubase 16.0.5 with Insert Rack 1.0.1 running, in the English interface, on a throwaway project with three audio tracks and Cubase's own stock plug-ins. The clips for points 2 to 4 show the Lower Zone; the clips for points 5 to 8 show the Insert Rack window, which fills the screen. In the first clip a small text label under the track list is painted over. The Settings card picture is cut to the Insert Rack card. In the Rows clip the track selection is moved with the Down and Up keys, because the window covers the track list. The mouse pointer, the click rings and the key labels were drawn onto the recordings afterwards, from the steps that drove each take; they match what happened on screen but Cubase itself does not show them. Each clip ends in its starting state: the edits are reset, the added row, Quick Control slots and modulator are removed again,. Not recorded: folding and selecting cards, the Bring back button, the key command and the settings; the text describes them.</p>
+    </details>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Insert Rack is not affiliated with Steinberg. A licensed copy of Cubase is required; neither Insert Rack nor Cubays touches Cubase's licensing. Cubase and Steinberg are trademarks of Steinberg Media Technologies GmbH. Insert Rack is free software under the GPLv3 with the Cubays mod exception.</p>
+  </div>
+</footer>
+
+<script>
+(function(){
+  "use strict";
+  var reduce=window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  /* ---------- clips: cue points (seconds, caption) ---------- */
+  var CLIPS={
+    chain:{src:"media/chain.mp4",poster:"media/chain-poster.webp",cues:[
+      [0.0,"Audio 01 is selected: its Compressor card is open, StudioEQ and Limiter are folded strips"],
+      [0.9,"Click Audio 02 in the track list: the rack shows that track's chain"],
+      [2.4,"Click Audio 03: its two plug-ins appear"],
+      [4.1,"Click Audio 01 again: the three inserts are back"]]},
+    search:{src:"media/search.mp4",poster:"media/search-poster.webp",cues:[
+      [0.0,"A card shows the plug-in's own Quick Controls (the QC view)"],
+      [0.9,"Click List: the same card becomes a parameter list"],
+      [2.8,"Click the search field"],
+      [3.4,"Type rel: only Release and Auto Release stay in the list"],
+      [5.3,"Press Esc: the search clears and the full list is back"],
+      [6.8,"Click QC: back to the Quick Controls view"]]},
+    edit:{src:"media/edit.mp4",poster:"media/edit-poster.webp",cues:[
+      [0.0,"The Threshold row of the Compressor card reads -20.0 dB"],
+      [0.8,"Drag the knob up: the value follows"],
+      [2.6,"Hold Shift and drag: a finer step"],
+      [4.0,"Double-click: back to the plug-in's default"]]},
+    embed:{src:"media/embed.mp4",poster:"media/embed-poster.webp",cues:[
+      [0.0,"StudioEQ is a folded strip"],
+      [1.0,"Ctrl+click its editor button: the plug-in's own window opens embedded beside the strip, and the card stays folded"],
+      [4.6,"Ctrl+click again: the embedded window closes"]]},
+    rows:{src:"media/rows.mp4",poster:"media/rows-poster.webp",cues:[
+      [0.0,"The Insert Rack window with one row, for Audio 01"],
+      [0.9,"Click Add row: a second row appears, with the lit header"],
+      [3.5,"Select the next track in Cubase: the lit row follows to Audio 02, the other row stays on Audio 01"],
+      [6.3,"Click the cross on a row's header: the row closes"],
+      [7.8,"Select Audio 01 again"]]},
+    qc:{src:"media/qc.mp4",poster:"media/qc-poster.webp",cues:[
+      [0.0,"The Insert Rack window with one row, for Audio 01"],
+      [2.1,"Click QC on the row header: a drawer opens with the track's 8 Quick Controls"],
+      [3.9,"Click Learn"],
+      [5.1,"Touch a parameter on a card: it lands in the first slot"],
+      [7.3,"Click Learn again to turn it off"],
+      [8.4,"Drag the slot's knob: the card's value follows"],
+      [10.7,"Double-click the card's row to reset it"],
+      [12.1,"The trash can clears all slots, after a question"],
+      [15.0,"Click QC: the drawer closes"]]},
+    mod:{src:"media/mod.mp4",poster:"media/mod-poster.webp",cues:[
+      [0.0,"The Insert Rack window: a row with its Modulators panel to the right of the inserts"],
+      [1.7,"Click Mod: the panel moves under the inserts"],
+      [3.8,"Click LFO in Add Modulator: an LFO is added to the track"],
+      [5.6,"Click Mod again: the panel goes back beside the inserts"],
+      [7.6,"The trash can asks, then removes all modulators of the track"]]}
+  };
+
+  var ICON_PLAY='<svg class="i-play" viewBox="0 0 24 24"><path fill="currentColor" d="M7 4.5v15l13-7.5z"/></svg>';
+  var ICON_PAUSE='<svg class="i-pause" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4.5h4v15H6zM14 4.5h4v15h-4z"/></svg>';
+  function fmt(t){t=Math.max(0,t||0);var m=Math.floor(t/60),s=Math.floor(t%60);return m+":"+(s<10?"0":"")+s;}
+  function updatePP(d){
+    if(!d)return;var b=d.querySelector(".pp");if(!b)return;
+    b.setAttribute("aria-label",d.classList.contains("paused")?"Play":"Pause");
+  }
+
+  /* ---------- demo player ---------- */
+  function Demo(el,withControls){
+    var self=this;
+    this.el=el;this.v=el.querySelector("video");this.clip=el.getAttribute("data-clip");
+    this.inView=true;this.userPaused=reduce;
+    var frame=el.querySelector(".frame");
+    this.big=el.querySelector(".bigplay");
+    var bar=document.createElement("div");bar.className="bar";
+    bar.innerHTML='<button class="pp" type="button">'+ICON_PLAY+ICON_PAUSE+'</button><input class="scrub" type="range" min="0" max="1000" value="0" step="1"><span class="time">0:00 / 0:00</span>';
+    el.appendChild(bar);
+    this.pp=bar.querySelector(".pp");this.scrub=bar.querySelector(".scrub");this.time=bar.querySelector(".time");
+    this.list=document.createElement("ol");this.list.className="cues";el.appendChild(this.list);
+    this.pp.addEventListener("click",function(){self.toggle();});
+    this.big.addEventListener("click",function(){self.userPaused=false;self.play();});
+    this.v.addEventListener("click",function(){self.toggle();});
+    this.scrub.addEventListener("input",function(){
+      var d=self.v.duration||0;self.v.currentTime=d*self.scrub.value/1000;self.userPaused=true;self.v.pause();self.sync();
+    });
+    this.v.addEventListener("play",function(){el.classList.remove("paused");updatePP(el);});
+    this.v.addEventListener("pause",function(){el.classList.add("paused");updatePP(el);});
+    this.v.addEventListener("timeupdate",function(){self.sync();});
+    this.v.addEventListener("loadedmetadata",function(){self.sync();});
+    el.addEventListener("keydown",function(e){
+      if(e.key===" "&&e.target===self.v){e.preventDefault();self.toggle();}
+    });
+    el.tabIndex=-1;
+    el._demo=this;
+    this.load(this.clip,true);
+    if("IntersectionObserver" in window){
+      new IntersectionObserver(function(es){
+        es.forEach(function(en){self.inView=en.isIntersecting;self.auto();});
+      },{threshold:.35}).observe(el);
+    }
+  }
+  Demo.prototype.load=function(name,initial){
+    var c=CLIPS[name];if(!c)return;
+    this.clip=name;this.el.setAttribute("data-clip",name);
+    var src=this.v.querySelector("source");
+    if(!initial||src.getAttribute("src")!==c.src){src.setAttribute("src",c.src);this.v.setAttribute("poster",c.poster);this.v.load();}
+    this.renderCues();this.sync();
+  };
+  Demo.prototype.renderCues=function(){
+    var self=this,c=CLIPS[this.clip];this.list.innerHTML="";
+    c.cues.forEach(function(q,i){
+      var li=document.createElement("li"),b=document.createElement("button");
+      b.type="button";b.innerHTML="<b>"+(i+1)+"</b><span></span>";
+      b.lastChild.textContent=q[1];
+      b.addEventListener("click",function(){self.v.currentTime=q[0];self.userPaused=true;self.v.pause();self.sync();});
+      li.appendChild(b);self.list.appendChild(li);
+    });
+  };
+  Demo.prototype.sync=function(){
+    var d=this.v.duration||0,t=this.v.currentTime||0;
+    if(d)this.scrub.value=Math.round(1000*t/d);
+    this.time.textContent=fmt(t)+" / "+fmt(d);
+    var c=CLIPS[this.clip],idx=0;
+    for(var i=0;i<c.cues.length;i++){if(t>=c.cues[i][0]-0.05)idx=i;}
+    [].forEach.call(this.list.querySelectorAll("button"),function(b,i){b.classList.toggle("on",i===idx);});
+  };
+  Demo.prototype.play=function(){var p=this.v.play();if(p&&p.catch)p.catch(function(){});};
+  Demo.prototype.toggle=function(){if(this.v.paused){this.userPaused=false;this.play();}else{this.userPaused=true;this.v.pause();}};
+  Demo.prototype.auto=function(){
+    if(!this.inView){this.v.pause();return;}
+    if(!this.userPaused&&this.v.paused&&!document.hidden)this.play();
+  };
+  var demos=[];
+  [].forEach.call(document.querySelectorAll(".demo"),function(el){demos.push(new Demo(el));});
+  document.addEventListener("visibilitychange",function(){
+    demos.forEach(function(d){if(document.hidden)d.v.pause();else d.auto();});
+  });
+
+  /* ---------- gesture tabs: one shared frame ---------- */
+  var gdemo=document.getElementById("gesture-demo");
+  document.getElementById("gesture-cues").appendChild(gdemo._demo.list);
+  var tabs=[].slice.call(document.querySelectorAll(".tabs [role=tab]"));
+  function selectTab(t,focus){
+    var name=t.getAttribute("data-clip");
+    tabs.forEach(function(x){x.setAttribute("aria-selected",x===t?"true":"false");x.tabIndex=x===t?0:-1;});
+    [].forEach.call(document.querySelectorAll(".gesture-text"),function(g){g.hidden=g.getAttribute("data-for")!==name;});
+    var d=gdemo._demo;d.userPaused=reduce;d.load(name);
+    d.v.setAttribute("aria-label","Recording: "+t.textContent.replace(/^\d+ · /,""));
+    if(!reduce)d.play();
+    if(focus)t.focus();
+  }
+  tabs.forEach(function(t,i){
+    t.tabIndex=i===0?0:-1;
+    t.addEventListener("click",function(){selectTab(t);});
+    t.addEventListener("keydown",function(e){
+      var k=e.key,n=tabs.length,j=-1;
+      if(k==="ArrowRight")j=(i+1)%n;else if(k==="ArrowLeft")j=(i+n-1)%n;
+      if(j>=0){e.preventDefault();selectTab(tabs[j],true);}
+    });
+  });
+
+  /* ---------- start ---------- */
+  if(!reduce){
+    // autoplay starts once the first frame is ready; the observer pauses clips that are off screen
+    demos.forEach(function(d){d.auto();});
+  }
+})();
+</script>
+</body>
+</html>

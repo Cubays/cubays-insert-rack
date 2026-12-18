@@ -1,7 +1,7 @@
 {
   "id": "insert-rack",
   "name": "Insert Rack",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "repo": "Cubays/cubays-insert-rack",
   "minCubays": "1.0.0",
   "author": "Cubays",
@@ -9,7 +9,7 @@
     "en": "Selected track's insert chain in the Lower Zone, one card per plugin showing its Quick Controls or a searchable parameter list.",
     "zh": "在下区显示所选轨道的插入效果链，每个插件一张卡片，显示快速控制或可搜索的参数列表。"
   },
-  "cubase": ["16.0.5"],
+  "cubase": [],
   "dll": "insert-rack.dll",
   "skin": [],
   "commands": [
