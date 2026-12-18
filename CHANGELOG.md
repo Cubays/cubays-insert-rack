@@ -2,6 +2,42 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 # Changelog
 
+## 1.0.0 - 2026-12-18
+
+_First stable release._
+
+### Changed
+- Require Cubays 1.0.0 or later
+
+## 0.16.6 - 2026-12-17
+
+### Changed
+- Keep the Lower Zone tab title "Inserts" in English when Cubase runs in another language, instead of Cubase's translation
+
+## 0.16.5 - 2026-12-15
+
+### Fixed
+- Stop typing in a card's parameter search field in the Lower Zone from triggering Cubase key commands (e opened Channel Settings, Space started playback); like Cubase's own text fields, the field keeps every key while you type (Ctrl+S, F-keys and Alt+letter wait until you leave it), and shortcuts work again once you leave the field (needs Cubays 1.0.0)
+
+## 0.16.4 - 2026-12-14
+
+### Changed
+- Localize the Lower Zone tab title using Cubase's own wording for "Inserts"
+- Show clear empty-state text when parameter search finds no matches, when a plug-in exposes no VST3 parameter list, and when a non-audio track is selected
+- Update card states in place on active/bypass changes and cache parameter search filtering so busy racks stay responsive
+
+### Fixed
+- Continue smoothly from the current value when pressing or releasing Shift mid-drag on a parameter or Quick Control knob
+- Avoid recording undo or automation gestures for clicks that do not change a value, and merge rapid Ctrl+wheel bursts (400 ms idle gap) into a single undoable edit
+- Refresh a card's parameter list automatically when a plug-in changes its parameter count, names, units, or step counts while the card is open (needs Cubays 0.18.0 for title/metadata notifications; parameter-count changes also refresh on older cores)
+- Fall back to a formatted normalized value when a plug-in returns no value text, and only append units when not already at the end of the text
+
+## 0.16.3 - 2026-12-13
+
+### Fixed
+- Keep embedded plug-ins aligned with their card frames when shrinking a plug-in while scrolled horizontally
+- Close an open row context menu when starting a middle-button pan
+
 ## 0.16.2 - 2026-12-13
 
 ### Fixed

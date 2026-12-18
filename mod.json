@@ -1,7 +1,9 @@
 {
   "id": "insert-rack",
   "name": "Insert Rack",
-  "version": "0.16.2",
+  "version": "1.0.0",
+  "repo": "Cubays/cubays-insert-rack",
+  "minCubays": "1.0.0",
   "author": "Cubays",
   "description": {
     "en": "Selected track's insert chain in the Lower Zone, one card per plugin showing its Quick Controls or a searchable parameter list.",

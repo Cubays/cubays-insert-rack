@@ -51,7 +51,7 @@
 namespace {
 
 const CuHost* H = nullptr;
-constexpr const char* kVersion = "0.16.2";   // mod.json "version"
+constexpr const char* kVersion = "0.16.6";   // mod.json "version"
 
 // ---- layout constants (DIPs), from modulators.xml (one skin unit = 25 px) -------
 // Measured against Cubase 16.0.5's Modulators zone at 100 % scale. The canvas origin is the
@@ -466,6 +466,9 @@ struct Card {
     float bodyW = kBodyW;
     bool paramsLoaded = false; // lazy parameter list load (skipped while folded / QC-only)
     bool sized = false;        // bodyW measured with canvas
+    uint64_t paramsGen = 0;    // from g_nextParamsGen whenever params/extra are loaded or reloaded (invalidates CardView::visible cache)
+    int  rawParamCount = -1;   // raw H->paramCount(insert) when params were loaded (avoids false mismatches if any paramInfo failed)
+    int  coreParamGen = -1;    // last H->paramInfo(insert, CU_PARAM_GENERATION, NULL) seen from core 0.18.0+
     std::vector<Param> params;
     std::vector<Param> extra; // hidden / program-change / bypass parameters: not listed, but a QC slot may point at one
     std::unordered_map<uint32_t, Param*> byId;   // ParamID -> its entry in params / extra (valid until the vectors change)
@@ -555,15 +558,33 @@ struct Model {
     // Modulators (0.13.0): the rows whose track the core would not show a Modulators panel for (trackModPanel -1: not listed, ...), by row id and
     // track. Such a row shows no modulators until its track changes or the track list does (CU_EVENT_TRACKS_CHANGED).
     std::map<int, CuTrack> panelRefused;
+    bool anyTrackSelected = false;   // true when Cubase has a selected track (e.g. MIDI/folder) even though activeTrack() is null
+    // Coalesced Ctrl+wheel edit gesture: notches within kWheelEditIdleMs share one beginEdit..endEdit.
+    struct WheelEdit {
+        bool      active = false;
+        bool      tqc = false;
+        CuInsert  insert = nullptr;
+        uint32_t  paramId = 0;
+        CuTrack   tqcTrack = nullptr;
+        int       tqcSlot = -1;
+        ULONGLONG lastMs = 0;
+    } wheel;
 } M;
+
+constexpr ULONGLONG kWheelEditIdleMs = 400;
 
 // ---- per-canvas view state ------------------------------------------------
 struct CardView {
     std::string search;
+    std::string filteredQuery;
+    uint64_t    filteredGen = 0;
+    bool        filterValid = false;
     std::vector<int> visible; // indices into Card::params after filtering
     float scroll = 0;
     ULONGLONG barUsed = 0;    // last use of the list's overlay scrollbar (starts its fade)
 };
+
+uint64_t g_nextParamsGen = 1;
 
 struct EmbedCard {
     CuInsert insert = nullptr;
@@ -620,6 +641,10 @@ struct Drag {
     uint32_t paramId = 0;
     float start = 0;
     double startValue = 0;
+    bool  began = false;         // true once paramBeginEdit / trackQcEdit(BEGIN) has been sent (lazy start)
+    bool  shift = false;         // Shift state at the last drag step (re-anchors without jumping on modifier change)
+    float lastY = 0;             // pointer y of the last drag step
+    double curValue = 0;         // clamped continuous drag value at lastY
     float startScroll = 0;
     int   embedGrip = 0;         // EGRIP_* of a host resize border drag (insert = its embed)
     bool  tqc = false;           // a gesture on a track Quick Control (trackQcEdit): tqcTrack's slot tqcSlot
@@ -723,6 +748,11 @@ struct View {
     size_t selAnchor = 0;        // other end of the selection (== caret: none)
     ULONGLONG caretT0 = 0;       // caret blink phase starts here (reset by typing)
     bool caretShown = false;     // caret state of the last paint
+    bool tiOn = false;           // the core's text input is on for focusSearch (canvasTextInput, Cubays 1.0.0)
+    CuInsert tiFor = nullptr;    // ... for this card's field, with its caret at tiCaret (canvas DIPs)
+    CuRect tiCaret{};
+    ULONGLONG tiRefusedAt = 0;   // the core refused input (an activation handoff ...): one retry soon, then the field lets go
+    bool tiRetried = false;
     int hoverItem = -1, hoverRow = -1, hoverBtn = 0;   // hoverItem indexes Model::items
     CuInsert hoverQcIns = nullptr;   // the insert whose Quick Controls (card or strip) the pointer is over
     QcHit hoverQc;
@@ -813,7 +843,8 @@ void forEachView(Fn&& fn)
         if (viewAlive(v)) fn(*v);
 }
 bool inside(CuRect r, CuPoint p) { return p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h; }
-void invalidateAll() { forEachView([](View& v) { H->canvasInvalidate(v.canvas); }); }
+void invalidateAll() { forEachView([](View& v) { if (!v.inPaint) H->canvasInvalidate(v.canvas); }); }
+
 bool isSelectedIns(CuInsert ins) { return M.selected.count(ins) != 0; }
 void clearSelection()
 {
@@ -827,6 +858,7 @@ bool isEmbedded(const View& v, CuInsert ins) { return ins && v.embeds.count(ins)
 
 // ---- rows: which track each shows ---------------------------------------------------------------------------------------
 int cardIndex(CuInsert ins);
+bool searchLive(const View& v);
 
 int rowIndexOfId(int id)
 {
@@ -1147,6 +1179,14 @@ const View* lowerOwner()
 }
 bool wantsOwnership(const View& v) { return v.isWindow || (!windowOpen() && lowerOwner() == &v); }
 bool ownsEmbeds(const View& v) { return v.owner; }
+
+// The card's search field is on screen in this view: a card of the shown tracks, unfolded, in parameter list view (not
+// Quick Controls), in the view that draws the cards (not the placeholder).
+bool searchShown(const View& v, CuInsert ins)
+{
+    int ci = ins ? cardIndex(ins) : -1;
+    return ci >= 0 && ownsEmbeds(v) && !isFolded(M.cards[ci]) && !cardQc(M.cards[ci]);
+}
 
 struct Layout;
 // Always inset the row by kRowPad in the Lower Zone too (embedded or not), so an embedded insert's
@@ -2031,12 +2071,40 @@ CuRect tileCell(const CuRect& c)
 const char* modDividerLabel() { return T("Modulators", "调制器"); }
 
 // ---- model helpers -------------------------------------------------------------------
+std::string trimSpaces(const char* s)
+{
+    if (!s) return {};
+    const char* a = s;
+    while (*a == ' ' || *a == '\t') ++a;
+    const char* b = a + std::strlen(a);
+    while (b > a && (b[-1] == ' ' || b[-1] == '\t')) --b;
+    return std::string(a, b);
+}
+
+bool endsWithStr(const std::string& s, const std::string& suf)
+{
+    return suf.size() <= s.size() && s.compare(s.size() - suf.size(), suf.size(), suf) == 0;
+}
+
+std::string formatParamDisplay(const CuParamInfo& info, double val, const char* raw)
+{
+    std::string text = trimSpaces(raw);
+    if (text.empty()) {
+        if (info.stepCount > 0) return std::to_string((int)std::lround(val * info.stepCount));
+        char fb[32];
+        std::snprintf(fb, sizeof fb, "%.1f%%", val * 100.0);
+        return fb;
+    }
+    std::string u = trimSpaces(info.units);
+    if (!u.empty() && !endsWithStr(text, u)) text += " " + u;
+    return text;
+}
+
 void updateDisplay(const Card& c, Param& p)
 {
-    char buf[128];
+    char buf[128] = {};
     H->paramToString(c.insert, p.info.id, p.value, buf, sizeof buf);
-    p.display = buf;
-    if (p.info.units[0] && p.display.find(p.info.units) == std::string::npos) p.display += std::string(" ") + p.info.units;
+    p.display = formatParamDisplay(p.info, p.value, buf);
     p.valLoaded = true;
 }
 
@@ -2118,10 +2186,29 @@ bool paramDrag(const Drag& d)
            !d.embedGrip && !d.tqc && !d.divider;
 }
 
+bool anyParamDrag()
+{
+    for (const View* vw : g_views)
+        if (vw && (paramDrag(vw->drag) || (vw->drag.on && vw->drag.tqc))) return true;
+    return false;
+}
+
+void flushWheelEdit()
+{
+    if (!M.wheel.active) return;
+    if (M.wheel.tqc) {
+        if (M.wheel.tqcTrack)
+            H->trackQcEdit(M.wheel.tqcTrack, M.wheel.tqcSlot, CU_QC_EDIT_END, 0);
+    } else if (M.wheel.insert) {
+        H->paramEndEdit(M.wheel.insert, M.wheel.paramId);
+    }
+    M.wheel = {};
+}
+
 void endDrag(View& v)
 {
-    if (paramDrag(v.drag) && v.drag.insert) H->paramEndEdit(v.drag.insert, v.drag.paramId);
-    if (v.drag.on && v.drag.tqc && v.drag.tqcTrack) {
+    if (paramDrag(v.drag) && v.drag.began && v.drag.insert) H->paramEndEdit(v.drag.insert, v.drag.paramId);
+    if (v.drag.on && v.drag.tqc && v.drag.began && v.drag.tqcTrack) {
         int rc = H->trackQcEdit(v.drag.tqcTrack, v.drag.tqcSlot, CU_QC_EDIT_END, 0);
         H->log(H, CU_LOG_INFO, "track QC edit: track %p slot %d, gesture ended (%d)", (void*)v.drag.tqcTrack, v.drag.tqcSlot + 1, rc);
     }
@@ -2166,9 +2253,61 @@ void ensureCardParams(CuCanvas canvas, Card& c, bool wantSize)
             (unlisted ? c.extra : c.params).push_back(std::move(p));
         }
         c.paramsLoaded = true;
+        c.rawParamCount = pc;
+        c.paramsGen = g_nextParamsGen++;
+        int cg = H->paramInfo(c.insert, CU_PARAM_GENERATION, nullptr);
+        if (cg > 0) c.coreParamGen = cg;
         indexParams(c);
     }
     if (wantSize && !c.sized && (canvas || M.fixedBodyW > 0)) sizeCard(canvas, c);
+}
+
+bool sameParamMeta(const CuParamInfo& a, const CuParamInfo& b)
+{
+    return a.id == b.id && a.stepCount == b.stepCount && a.flags == b.flags &&
+           std::fabs(a.defaultNormalized - b.defaultNormalized) <= 1e-9 &&
+           std::strcmp(a.title, b.title) == 0 && std::strcmp(a.units, b.units) == 0;
+}
+
+// Re-queries a card's parameter list after restartComponent (CU_EVENT_PARAMS_CHANGED) or a paramCount mismatch.
+// Leaves the card untouched when count, ids, titles, units, stepCount and flags all match.
+bool refreshCardParams(CuCanvas canvas, Card& c)
+{
+    int pc = H->paramCount(c.insert);
+    std::vector<Param> newParams, newExtra;
+    newParams.reserve(pc);
+    for (int k = 0; k < pc; ++k) {
+        Param p;
+        if (H->paramInfo(c.insert, k, &p.info) != 0) continue;
+        bool unlisted = (p.info.flags & (kParamHidden | kParamProgramChange | kParamBypass)) != 0;
+        p.index = k;
+        p.readOnly = (p.info.flags & kParamReadOnly) != 0;
+        p.lower = lower(p.info.title);
+        (unlisted ? newExtra : newParams).push_back(std::move(p));
+    }
+    int cg = H->paramInfo(c.insert, CU_PARAM_GENERATION, nullptr);
+    if (cg > 0) c.coreParamGen = cg;
+    c.rawParamCount = pc;
+    bool same = newParams.size() == c.params.size() && newExtra.size() == c.extra.size();
+    for (size_t i = 0; same && i < newParams.size(); ++i)
+        same = sameParamMeta(newParams[i].info, c.params[i].info);
+    for (size_t i = 0; same && i < newExtra.size(); ++i)
+        same = sameParamMeta(newExtra[i].info, c.extra[i].info);
+    if (same) return false;
+
+    c.params = std::move(newParams);
+    c.extra = std::move(newExtra);
+    c.paramsLoaded = true;
+    c.paramsGen = g_nextParamsGen++;
+    c.sized = false;
+    indexParams(c);
+    if (canvas || M.fixedBodyW > 0) sizeCard(canvas, c);
+    forEachView([&](View& v) {
+        if (paramDrag(v.drag) && v.drag.insert == c.insert && !c.byId.count(v.drag.paramId)) endDrag(v);
+    });
+    if (M.wheel.active && !M.wheel.tqc && M.wheel.insert == c.insert && !c.byId.count(M.wheel.paramId))
+        flushWheelEdit();
+    return true;
 }
 
 Param* findParam(CuInsert ins, uint32_t id, Card** cardOut = nullptr)
@@ -2362,7 +2501,8 @@ void openValueDropdown(View& v, Card& card, int slot, Param& p, CuRect box)
     for (int k = 0; k <= steps; ++k) {
         char buf[96] = {};
         H->paramToString(card.insert, p.info.id, (double)k / steps, buf, sizeof buf);
-        d.items.push_back({ buf[0] ? std::string(buf) : std::to_string(k), (uint32_t)k, false, k == curStep });
+        std::string txt = trimSpaces(buf);
+        d.items.push_back({ txt.empty() ? std::to_string(k) : txt, (uint32_t)k, false, k == curStep });
     }
     placeDropdown(v, d, box);
     v.dd = std::move(d);
@@ -2594,7 +2734,11 @@ void syncEmbedBounds(View& v)
     double t0 = qpcNowMs();
     bool needLayout = !v.embeds.empty() || (modUi() && v.isWindow && ownsEmbeds(v) && !v.deferHeavy);
     Layout lay;
-    if (needLayout) lay = buildLayout(v);
+    if (needLayout) {
+        lay = buildLayout(v);
+        v.hscroll = std::clamp(v.hscroll, 0.f, lay.hmax);
+        if (rowsUi()) v.vscroll = std::clamp(v.vscroll, 0.f, std::max(0.f, lay.totalH - lay.areaH));
+    }
     syncModPanels(v, needLayout ? &lay : nullptr);
     double tMod = qpcNowMs() - t0;
     if (!viewAlive(&v)) return;
@@ -3772,7 +3916,7 @@ void rebuildModel(CuCanvas canvas, bool allowEmbedSync)
                 run = -1;
                 Card c;
                 if (auto pit = prevCards.find(ins); pit != prevCards.end() &&
-                    H->paramCount(ins) == (int)(pit->second.params.size() + pit->second.extra.size())) {
+                    (!pit->second.paramsLoaded || H->paramCount(ins) == pit->second.rawParamCount)) {
                     c = std::move(pit->second);
                     prevCards.erase(pit);
                 }
@@ -3799,7 +3943,6 @@ void rebuildModel(CuCanvas canvas, bool allowEmbedSync)
                 double tp2 = qpcNowMs();
                 tQc += tp1 - tp0; tParams += tp2 - tp1;
                 newCards.push_back(std::move(c));
-                if (newCards.back().paramsLoaded) indexParams(newCards.back());
             }
             if (run >= 0 && add) newItems.push_back({ -1, ri, run, n - 1, true });
             if (t && row.enabled && modUi() && H->modulatorCount(t) > 0) {   // the modulators: the divider and Cubase's panel (a track without them shows neither)
@@ -3816,7 +3959,28 @@ void rebuildModel(CuCanvas canvas, bool allowEmbedSync)
         M.cards = std::move(newCards);
         for (auto& c : M.cards) if (c.paramsLoaded) indexParams(c);    // the vectors moved: the pointers are made again
         M.items = std::move(newItems);
+        M.anyTrackSelected = false;
+        if (followName().empty() && rowsApi()) {
+            int tn = H->trackList(nullptr, 0);
+            if (tn > 0) {
+                std::vector<CuTrack> tl((size_t)tn);
+                int got = H->trackList(tl.data(), tn);
+                for (int ti = 0; ti < got; ++ti) {
+                    CuTrackInfo info{};
+                    info.structSize = sizeof info;
+                    if (H->trackInfo(tl[ti], &info) != 0 && (info.flags & CU_TRACK_SELECTED)) {
+                        M.anyTrackSelected = true;
+                        break;
+                    }
+                }
+            }
+        }
         if (!M.dirty) break;
+    }
+
+    if (M.wheel.active) {
+        bool ok = M.wheel.tqc ? trackShown(M.wheel.tqcTrack) : (cardIndex(M.wheel.insert) >= 0);
+        if (!ok) flushWheelEdit();
     }
 
     // Quick Controls UI state of inserts that are gone (the core ended their learn sessions).
@@ -3892,7 +4056,7 @@ void rebuildModel(CuCanvas canvas, bool allowEmbedSync)
             endDrag(v);
         if (v.drag.on && v.drag.tqc && !trackShown(v.drag.tqcTrack)) endDrag(v);   // its row went or shows another track
         if (!viewAlive(&v)) return;
-        if (v.focusSearch && !v.cv.count(v.focusSearch)) v.focusSearch = nullptr;
+        if (v.focusSearch && (!v.cv.count(v.focusSearch) || !searchShown(v, v.focusSearch))) v.focusSearch = nullptr;   // its card left the view
         v.hoverItem = v.hoverRow = -1;
         v.hoverBtn = 0;
         v.hoverHdr = -1;
@@ -4034,7 +4198,7 @@ void tqcHeaderSet(Row& r, const char* name, int32_t value, const char* why)
 // A press on a slot's knob or value line: a gesture on the track Quick Control (trackQcEdit: automation like the Inspector's knob),
 // dragged until the release; an on / off slot flips at once. Cubase's learn would take the gesture for a touch and assign the
 // slot's own parameter to the learning slot: it goes off first.
-void tqcStartEdit(View& v, int ri, int slot, CuPoint pos)
+void tqcStartEdit(View& v, int ri, int slot, CuPoint pos, int modifiers)
 {
     if (ri < 0 || ri >= (int)M.rows.size() || slot < 0 || slot >= CU_QC_SLOTS) return;
     Row& r = M.rows[ri];
@@ -4042,11 +4206,12 @@ void tqcStartEdit(View& v, int ri, int slot, CuPoint pos)
     endDrag(v);
     if ((r.qcFlags & CU_TRACK_QC_FLAG_LEARNING) && tqcLearnApi()) tqcLearn(r, -1, "an edit on the drawer");
     r.qcSel = slot;
-    if (H->trackQcEdit(r.track, slot, CU_QC_EDIT_BEGIN, 0) != 0) {
-        H->log(H, CU_LOG_WARN, "track QC edit: slot %d of track %p refused", slot + 1, (void*)r.track);
-        return;
-    }
     if (r.qc[slot].style == 1) {           // on / off
+        flushWheelEdit();
+        if (H->trackQcEdit(r.track, slot, CU_QC_EDIT_BEGIN, 0) != 0) {
+            H->log(H, CU_LOG_WARN, "track QC edit: slot %d of track %p refused", slot + 1, (void*)r.track);
+            return;
+        }
         H->trackQcEdit(r.track, slot, CU_QC_EDIT_PERFORM, r.qc[slot].normalized > .5 ? 0.0 : 1.0);
         H->trackQcEdit(r.track, slot, CU_QC_EDIT_END, 0);
         readTrackQc(r);
@@ -4055,26 +4220,87 @@ void tqcStartEdit(View& v, int ri, int slot, CuPoint pos)
     }
     v.drag.on = true;
     v.drag.tqc = true;
+    v.drag.began = false;
     v.drag.tqcTrack = r.track;
     v.drag.tqcSlot = slot;
     v.drag.start = pos.y;
+    v.drag.lastY = pos.y;
     v.drag.startValue = r.qc[slot].normalized;
+    v.drag.curValue = r.qc[slot].normalized;
+    v.drag.shift = (modifiers & CU_MOD_SHIFT) != 0;
     H->canvasCaptureMouse(v.canvas, 1);
-    H->log(H, CU_LOG_INFO, "track QC edit: track %p slot %d \"%s\", gesture from %.3f", (void*)r.track, slot + 1, r.qc[slot].name,
-           r.qc[slot].normalized);
 }
 
-// One step of a slot's value (Ctrl + wheel): selects the slot (matching click/drag) and runs a gesture of its own.
-void tqcStep(Row& r, int slot, double delta)
+// Coalesced Ctrl + wheel on a track Quick Control slot: notches within kWheelEditIdleMs share one gesture.
+void wheelTqcEdit(Row& r, int slot, double delta)
 {
+    if (anyParamDrag()) return;
     if (!r.qcOk || slot < 0 || slot >= CU_QC_SLOTS || !r.qc[slot].assigned || !r.track) return;
     if ((r.qcFlags & CU_TRACK_QC_FLAG_LEARNING) && tqcLearnApi()) tqcLearn(r, -1, "an edit on the drawer");
     r.qcSel = slot;
-    if (H->trackQcEdit(r.track, slot, CU_QC_EDIT_BEGIN, 0) != 0) return;
-    H->trackQcEdit(r.track, slot, CU_QC_EDIT_PERFORM, std::clamp(r.qc[slot].normalized + delta, 0.0, 1.0));
-    H->trackQcEdit(r.track, slot, CU_QC_EDIT_END, 0);
+    double nv = std::clamp(r.qc[slot].normalized + delta, 0.0, 1.0);
+    bool same = M.wheel.active && M.wheel.tqc && M.wheel.tqcTrack == r.track && M.wheel.tqcSlot == slot;
+    if (!same) flushWheelEdit();
+    if (std::fabs(nv - r.qc[slot].normalized) <= 1e-6) {
+        if (M.wheel.active) M.wheel.lastMs = nowMs();
+        return;
+    }
+    if (!M.wheel.active) {
+        if (H->trackQcEdit(r.track, slot, CU_QC_EDIT_BEGIN, 0) != 0) return;
+        M.wheel = { true, true, nullptr, 0, r.track, slot, nowMs() };
+    }
+    if (H->trackQcEdit(r.track, slot, CU_QC_EDIT_PERFORM, nv) == 0) {
+        for (Row& o : M.rows)
+            if (o.track == r.track) o.qc[slot].normalized = nv;
+    }
+    M.wheel.lastMs = nowMs();
     readTrackQc(r);
     invalidateAll();
+}
+
+// Fast-path for CU_EVENT_INSERTS_CHANGED when no insert was added, removed, moved or swapped (e.g. Bypass / Active toggle):
+// updates active/bypassed/editorShown/name in-place and skips full rebuildModel().
+bool tryQuickUpdateInserts()
+{
+    if (M.rebuilding || M.dirty || M.needsMeasure || !g_hiddenIns.empty()) return false;
+    for (const auto& [t, list] : M.remembered)
+        for (const auto& r : list)
+            if (r.lost || r.waitsEnable) return false;
+    size_t ci = 0;
+    for (int ri = 0; ri < (int)M.rows.size(); ++ri) {
+        const Row& row = M.rows[ri];
+        if (!rowBuilt(row)) return false;
+        int n = (row.track && row.enabled) ? H->insertCount(row.track) : 0;
+        for (int pos = 0; pos < n; ++pos) {
+            CuInsert ins = H->insertAt(row.track, pos);
+            if (!ins) continue;
+            if (ci >= M.cards.size()) return false;
+            const Card& c = M.cards[ci];
+            if (c.row != ri || c.track != row.track || c.pos != pos || c.insert != ins) return false;
+            if (c.paramsLoaded && H->paramCount(ins) != c.rawParamCount) return false;
+            ++ci;
+        }
+    }
+    if (ci != M.cards.size()) return false;
+
+    double t0 = qpcNowMs();
+    char buf[256];
+    for (Card& c : M.cards) {
+        H->insertName(c.insert, buf, sizeof buf);
+        c.name = buf[0] ? buf : std::string(T("Insert ", "插槽 ")) + std::to_string(c.pos + 1);
+        c.active = H->insertActive(c.insert) != 0;
+        c.bypassed = H->insertBypassed(c.insert) != 0;
+        c.editorShown = editorApi() && H->insertEditorShown(c.insert) != 0;
+    }
+    forEachView([](View& v) {
+        refreshAllEmbedTopbars(v);
+        if (viewAlive(&v) && v.mouseIn && !v.drag.on) updateHover(v, v.lastPos);
+    });
+    invalidateAll();
+    double dt = qpcNowMs() - t0;
+    if (dt >= 2.0)
+        H->log(H, CU_LOG_INFO, "perf quickUpdateInserts: total=%.1fms cards=%zu", dt, M.cards.size());
+    return true;
 }
 
 void onEvent(void*, CuEvent ev)
@@ -4082,6 +4308,7 @@ void onEvent(void*, CuEvent ev)
     if (ev == CU_EVENT_SHUTDOWN) {
         g_dying = true;
         g_panelsOff = true;
+        flushWheelEdit();
         forEachView([](View& v) { endDrag(v); closeAllEmbedsSilent(v); closeModPanels(v, "Cubase is shutting down"); });
         M.cards.clear();
         M.items.clear();
@@ -4095,6 +4322,7 @@ void onEvent(void*, CuEvent ev)
     }
     if (ev == CU_EVENT_PROJECT_CHANGED) {
         double tp0 = qpcNowMs();
+        flushWheelEdit();
         forEachView([](View& v) { endDrag(v); closeAllEmbedsSilent(v); closeModPanels(v, "the project changed"); v.vscroll = 0; });
         M.remembered.clear();
         M.folded.clear();
@@ -4172,6 +4400,26 @@ void onEvent(void*, CuEvent ev)
         });
         return;
     }
+    if (ev == CU_EVENT_PARAMS_CHANGED) {
+        CuCanvas c = modelCanvas();
+        bool any = false;
+        for (Card& card : M.cards) {
+            if (!card.paramsLoaded) continue;
+            int cg = H->paramInfo(card.insert, CU_PARAM_GENERATION, nullptr);
+            if (cg > 0 && card.coreParamGen > 0 && cg == card.coreParamGen) continue;
+            if (cg > 0) card.coreParamGen = cg;
+            if (refreshCardParams(c, card)) {
+                readQc(card);
+                any = true;
+            }
+        }
+        if (any) {
+            forEachView([](View& v) { syncEmbedBounds(v); });
+            invalidateAll();
+        }
+        return;
+    }
+    if (ev == CU_EVENT_INSERTS_CHANGED && tryQuickUpdateInserts()) return;
     // CU_EVENT_INSERTS_CHANGED, CU_EVENT_TRACKS_CHANGED (a rename, a colour, disabled / enabled, deleted; the rows are read again)
     if (ev == CU_EVENT_TRACKS_CHANGED) M.panelRefused.clear();   // a track the core refused a panel for may be listed now (a folder opened, ...)
     CuCanvas c = modelCanvas();
@@ -4182,16 +4430,21 @@ void onEvent(void*, CuEvent ev)
     });
 }
 
-// Filter + clamp for one card in one view (cheap; done on demand).
+// Filter + clamp for one card in one view (cached by search query + card.paramsGen).
 CardView& cardView(View& v, int ci)
 {
     Card& card = M.cards[ci];
     ensureCardParams(v.canvas, card, /*wantSize=*/true);
     CardView& cv = v.cv[card.insert];
-    cv.visible.clear();
-    std::string q = lower(cv.search);
-    for (int i = 0; i < (int)card.params.size(); ++i)
-        if (q.empty() || card.params[i].lower.find(q) != std::string::npos) cv.visible.push_back(i);
+    if (!cv.filterValid || cv.filteredGen != card.paramsGen || cv.filteredQuery != cv.search) {
+        cv.visible.clear();
+        std::string q = lower(cv.search);
+        for (int i = 0; i < (int)card.params.size(); ++i)
+            if (q.empty() || card.params[i].lower.find(q) != std::string::npos) cv.visible.push_back(i);
+        cv.filteredQuery = cv.search;
+        cv.filteredGen = card.paramsGen;
+        cv.filterValid = true;
+    }
     float maxScroll = std::max(0.f, cv.visible.size() * kRowH - listRect(cardRect(v, ci)).h);
     cv.scroll = std::clamp(cv.scroll, 0.f, maxScroll);
     return cv;
@@ -4203,7 +4456,9 @@ int rowAt(View& v, int ci, CuRect cr, CuPoint p)
     if (!inside(l, p)) return -1;
     CardView& cv = cardView(v, ci);
     int r = (int)((p.y - l.y + cv.scroll) / kRowH);
-    return (r >= 0 && r < (int)cv.visible.size()) ? cv.visible[r] : -1;
+    if (r < 0 || r >= (int)cv.visible.size()) return -1;
+    int pi = cv.visible[r];
+    return (pi >= 0 && pi < (int)M.cards[ci].params.size()) ? pi : -1;
 }
 
 // ---- painting -------------------------------------------------------------------------
@@ -5014,7 +5269,7 @@ void paintCard(View& v, const RowEntry& re)
     H->drawFillRect(c, listCell(r), col(CU_COL_BACKGROUND), 3);
 
     CuRect sr = searchRect(r);
-    bool focused = v.focusSearch == card.insert;
+    bool focused = v.focusSearch == card.insert && searchLive(v);
     CuColor deep = fieldDeep();
     CuColor deepInk = cuOverlay(deep, fg(), .80f), deepDim = cuOverlay(deep, fg(), .30f);
     H->drawFillRect(c, sr, deep, 3);
@@ -5056,9 +5311,11 @@ void paintCard(View& v, const RowEntry& re)
     int first = (int)(cv.scroll / kRowH);
     float y = lr.y - std::fmod(cv.scroll, kRowH);
     for (int row = first; row < (int)cv.visible.size() && y < lr.y + lr.h; ++row, y += kRowH) {
-        Param& p = card.params[cv.visible[row]];
+        int pi = cv.visible[row];
+        if (pi < 0 || pi >= (int)card.params.size()) continue;
+        Param& p = card.params[pi];
         ensureParamVal(card, p);
-        bool hot = hov && v.hoverRow == cv.visible[row];
+        bool hot = hov && v.hoverRow == pi;
         bool dragging = paramDrag(v.drag) && v.drag.insert == card.insert && v.drag.paramId == p.info.id;
         if ((hot && !p.readOnly) || dragging)
             H->drawFillRect(c, { lr.x + 2, y + 1, lr.w - 4, kRowH - 2 }, col(CU_COL_ROW_HOVER), 3);
@@ -5077,9 +5334,16 @@ void paintCard(View& v, const RowEntry& re)
             H->drawText(c, { tx, y, nw, kRowH }, p.info.title, CU_FONT_LABEL,
                         p.readOnly ? col(CU_COL_TEXT_DIM) : col(CU_COL_TEXT), CU_ALIGN_LEFT);
     }
-    if (card.params.empty())
-        H->drawText(c, { lr.x + 10, lr.y, lr.w - 20, kRowH }, T("No editable parameters", "没有可编辑的参数"),
+    if (card.params.empty()) {
+        const char* emptyMsg = card.extra.empty()
+            ? T("No VST3 parameters - use the editor", "无 VST3 参数，请使用插件界面")
+            : T("No editable parameters", "没有可编辑的参数");
+        H->drawText(c, { lr.x + 10, lr.y, lr.w - 20, kRowH }, emptyMsg,
                     CU_FONT_SMALL, col(CU_COL_TEXT_DISABLED), CU_ALIGN_LEFT);
+    } else if (cv.visible.empty()) {
+        H->drawText(c, { lr.x + 10, lr.y, lr.w - 20, kRowH }, T("No matching parameters", "没有匹配的参数"),
+                    CU_FONT_SMALL, col(CU_COL_TEXT_DISABLED), CU_ALIGN_LEFT);
+    }
     H->popClip(c);
 
     float total = cv.visible.size() * kRowH;
@@ -5305,7 +5569,9 @@ void paintBar(View& v)
     CuRect f{ kMargin, kBarTop, std::max(0.f, std::min(kFieldW, v.w)), kBarH };
     H->drawFillRect(c, f, col(CU_COL_FIELD), 3);
     H->drawStrokeRect(c, f, divider(), 3, 1);
-    std::string tn = followName().empty() ? std::string(T("No track selected", "未选中轨道")) : followName();
+    std::string tn = followName().empty()
+        ? std::string(M.anyTrackSelected ? T("No audio track selected", "未选中音频轨道") : T("No track selected", "未选中轨道"))
+        : followName();
     H->drawText(c, { f.x + 8, f.y, std::max(0.f, f.w - 16), f.h }, tn.c_str(), CU_FONT_TITLE,
                 followName().empty() ? col(CU_COL_TEXT_DIM) : col(CU_COL_TEXT), CU_ALIGN_LEFT);
 
@@ -5574,11 +5840,17 @@ void paint(void*, CuCanvas c)
 }
 
 // ---- interaction -------------------------------------------------------------------
+double quantizeParam(const Param& p, double val)
+{
+    val = std::clamp(val, 0.0, 1.0);
+    if (p.info.stepCount > 0) val = std::round(val * p.info.stepCount) / p.info.stepCount;
+    return val;
+}
+
 void setParam(CuCanvas c, Card& card, Param& p, double val)
 {
     if (p.readOnly) return;
-    val = std::clamp(val, 0.0, 1.0);
-    if (p.info.stepCount > 0) val = std::round(val * p.info.stepCount) / p.info.stepCount;
+    val = quantizeParam(p, val);
     if (val == p.value) return;
     p.value = val;
     H->paramPerformEdit(card.insert, p.info.id, val);
@@ -5592,9 +5864,30 @@ void setParam(CuCanvas c, Card& card, Param& p, double val)
 void oneShotEdit(CuCanvas c, Card& card, Param& p, double val)
 {
     if (p.readOnly) return;
+    double qv = quantizeParam(p, val);
+    if (qv == p.value) return;
+    flushWheelEdit();
     H->paramBeginEdit(card.insert, p.info.id);
-    setParam(c, card, p, val);
+    setParam(c, card, p, qv);
     H->paramEndEdit(card.insert, p.info.id);
+}
+
+void wheelParamEdit(CuCanvas c, Card& card, Param& p, double val)
+{
+    if (p.readOnly || anyParamDrag()) return;
+    double qv = quantizeParam(p, val);
+    bool same = M.wheel.active && !M.wheel.tqc && M.wheel.insert == card.insert && M.wheel.paramId == p.info.id;
+    if (!same) flushWheelEdit();
+    if (qv == p.value) {
+        if (M.wheel.active) M.wheel.lastMs = nowMs();
+        return;
+    }
+    if (!M.wheel.active) {
+        H->paramBeginEdit(card.insert, p.info.id);
+        M.wheel = { true, false, card.insert, p.info.id, nullptr, -1, nowMs() };
+    }
+    setParam(c, card, p, qv);
+    M.wheel.lastMs = nowMs();
 }
 
 // The divider's grab area: its 14 px and a little into the gaps beside it, across the height of the rows (a row without modulators has none).
@@ -5956,12 +6249,103 @@ size_t caretAt(CuCanvas c, const std::string& s, float dx)
     return at;
 }
 
+// The core's text input (CuHost.canvasTextInput, Cubays 1.0.0): while a search field shows its caret in a docked view
+// the core takes typing away from Cubase's key commands (e opened Channel Settings, Space played) and gives every
+// shortcut back once the field is left; the IME's windows go to the caret. A floating window gets every key already.
+// On an older core nothing changes: keys bound in Cubase reach Cubase.
+bool textInputApi() { return CU_HOST_HAS_FN(H, canvasTextInput); }
+
+bool searchCaretRect(View& v, CuRect& out)
+{
+    int ci = cardIndex(v.focusSearch);
+    if (ci < 0) return false;
+    CuRect cr = cardRect(v, ci);
+    if (cr.w <= 0.f || cr.h <= 0.f) return false;
+    CuRect sr = searchRect(cr), tr = searchText(cr);
+    float x = tr.x;
+    if (auto it = v.cv.find(v.focusSearch); it != v.cv.end()) {
+        const std::string& s = it->second.search;
+        x = std::min(tr.x + H->measureText(v.canvas, s.substr(0, std::min(v.caret, s.size())).c_str(), CU_FONT_LABEL), tr.x + tr.w);
+    }
+    out = { std::floor(x), sr.y + 3, 1, std::max(1.f, sr.h - 6) };
+    return true;
+}
+
+// The search field shows its caret: always without the core's text input (older core, window view), else only while
+// the input is on (a caret with Cubase's shortcuts live would look like typing).
+bool searchLive(const View& v)
+{
+    return !textInputApi() || v.isWindow || v.tiOn;
+}
+
+// The core refused the field's input for good: the field lets go.
+void dropSearch(View& v)
+{
+    v.focusSearch = nullptr;
+    v.tiFor = nullptr;
+    v.tiRefusedAt = 0;
+    v.tiRetried = false;
+    H->canvasInvalidate(v.canvas);
+}
+
+// Begins, moves or ends the core's text input to match focusSearch (after every key, click, focus change and timer tick).
+void syncTextInput(View& v)
+{
+    if (!v.canvas || !viewAlive(&v)) return;
+    if (v.focusSearch && !g_dying && !searchShown(v, v.focusSearch)) {   // its card went, folded or shows Quick Controls
+        v.focusSearch = nullptr;
+        H->canvasInvalidate(v.canvas);
+    }
+    if (!textInputApi() || v.isWindow) return;
+    bool want = v.focusSearch && v.cv.count(v.focusSearch) && !g_dying;
+    if (!want) {
+        if (v.tiOn || v.tiFor) {
+            v.tiOn = false;
+            v.tiFor = nullptr;
+            H->canvasTextInput(v.canvas, 0, nullptr);
+        }
+        return;
+    }
+    CuRect caret{};
+    bool haveCaret = searchCaretRect(v, caret);
+    bool moved = v.tiFor != v.focusSearch || (haveCaret && (caret.x != v.tiCaret.x || caret.y != v.tiCaret.y || caret.h != v.tiCaret.h));
+    if (!moved && v.tiOn) return;
+    // A refused begin is asked once more within the handoff window (kTiRetryMs .. kTiGiveUpMs), never later: a late
+    // retry would take the keys from Cubase long after the click. Then the field lets go (no caret, shortcuts live).
+    constexpr ULONGLONG kTiRetryMs = 100, kTiGiveUpMs = 300;
+    if (!moved && v.tiRefusedAt) {
+        ULONGLONG age = nowMs() - v.tiRefusedAt;
+        if (age < kTiRetryMs) return;
+        if (v.tiRetried || age > kTiGiveUpMs) { dropSearch(v); return; }
+        v.tiRetried = true;
+    }
+    v.tiFor = v.focusSearch;
+    if (haveCaret) v.tiCaret = caret;
+    v.tiOn = H->canvasTextInput(v.canvas, 1, haveCaret ? &caret : nullptr) != 0;
+    if (v.tiOn) { v.tiRefusedAt = 0; v.tiRetried = false; return; }
+    if (!v.tiRefusedAt) v.tiRefusedAt = nowMs();
+    if (v.tiRetried || !H->canvasVisible(v.canvas)) dropSearch(v);
+}
+
 void focusSearchField(View& v, CuInsert ins, size_t at)
 {
     v.focusSearch = ins;
     v.caret = v.selAnchor = std::min(at, v.cv[ins].search.size());
     v.caretT0 = nowMs();
     H->canvasFocus(v.canvas);
+    v.tiFor = nullptr;                   // a click in the field always asks the core again
+    v.tiRefusedAt = 0;
+    v.tiRetried = false;
+    syncTextInput(v);
+}
+
+// The field loses its caret before a press opens or starts anything (a menu, a selector, a drag): the core's text input
+// ends first, so nothing runs while the field still takes the keys.
+void leaveSearch(View& v)
+{
+    if (!v.focusSearch) return;
+    v.focusSearch = nullptr;
+    syncTextInput(v);
 }
 
 void markListBar(View& v, int it)
@@ -5980,7 +6364,7 @@ void openSelector(CuTrack track, int pos)
 // ---- Quick Controls: what a press does ---------------------------------------------------------------
 // Knob drag and value-line drag change the destination parameter through the same begin / perform / end edit path the
 // parameter list uses (automation-correct); nothing writes the QC value itself.
-void qcStartEdit(View& v, Card& card, int slot, int part, bool dbl, CuPoint pos)
+void qcStartEdit(View& v, Card& card, int slot, int part, bool dbl, CuPoint pos, int modifiers)
 {
     const CuQcSlot& s = card.qc[slot];
     if (!s.assigned || !s.paramKnown || !card.active) return;
@@ -5991,15 +6375,18 @@ void qcStartEdit(View& v, Card& card, int slot, int part, bool dbl, CuPoint pos)
     if (s.style == 1 && part == QH_KNOB) { oneShotEdit(v.canvas, card, *p, p->value > .5 ? 0.0 : 1.0); return; }
     if (dbl) { oneShotEdit(v.canvas, card, *p, p->info.defaultNormalized); return; }
     v.drag.on = true;
+    v.drag.began = false;
     v.drag.insert = card.insert;
     v.drag.paramId = p->info.id;
     v.drag.start = pos.y;
+    v.drag.lastY = pos.y;
     v.drag.startValue = p->value;
-    H->paramBeginEdit(card.insert, v.drag.paramId);
+    v.drag.curValue = p->value;
+    v.drag.shift = (modifiers & CU_MOD_SHIFT) != 0;
     H->canvasCaptureMouse(v.canvas, 1);
 }
 
-void qcPress(View& v, Card& card, const QcHit& h, CuPoint pos, bool dbl, const CuRect& anchor)
+void qcPress(View& v, Card& card, const QcHit& h, CuPoint pos, bool dbl, const CuRect& anchor, int modifiers)
 {
     CuInsert ins = card.insert;
     auto& ui = M.qcUi[ins];
@@ -6037,7 +6424,7 @@ void qcPress(View& v, Card& card, const QcHit& h, CuPoint pos, bool dbl, const C
             else openValueDropdown(v, card, h.slot, *dp, h.box);
             break;
         }
-        qcStartEdit(v, card, h.slot, h.part, dbl, pos);
+        qcStartEdit(v, card, h.slot, h.part, dbl, pos, modifiers);
         break;
     }
     }
@@ -6287,7 +6674,7 @@ void paintRowMenu(const View& v)
 }
 
 // A press in a row's track Quick Controls drawer.
-void tqcPress(View& v, int ri, const QcHit& h, CuPoint pos, bool dbl)
+void tqcPress(View& v, int ri, const QcHit& h, CuPoint pos, bool dbl, int modifiers)
 {
     if (ri < 0 || ri >= (int)M.rows.size()) return;
     Row& r = M.rows[ri];
@@ -6327,7 +6714,7 @@ void tqcPress(View& v, int ri, const QcHit& h, CuPoint pos, bool dbl)
         break;
     case QH_KNOB:
     case QH_VALUE:
-        tqcStartEdit(v, ri, h.slot, pos);
+        tqcStartEdit(v, ri, h.slot, pos, modifiers);
         break;
     }
     invalidateAll();
@@ -6570,11 +6957,12 @@ void dragDivider(View& v, CuPoint pos)
 
 // ---- middle-button drag: pan like the hand tool ----------------------------------------------------
 // Over a plug-in's own GUI the plug-in's window gets the middle button itself (it is a child window above the canvas, the
-// canvas never sees it): only our own surfaces (card, top bar, strip, empty space) pan.
+// canvas never sees it); over our own surfaces and hosted Modulators panels (core forwards middle-button press) it pans.
 void startPan(View& v, CuPoint pos)
 {
     closeDropdown(v);
     if (v.settingsOpen) setSettingsOpen(v, false);
+    if (v.rm.open) closeRowMenu(v);
     endDrag(v);
     Pan pn;
     pn.on = true;
@@ -6642,7 +7030,7 @@ void endPan(View& v)
     H->canvasSetCursor(v.canvas, 0);
 }
 
-void mouse(void*, CuCanvas c, const CuMouseEvent* e)
+void mouseImpl(CuCanvas c, const CuMouseEvent* e)
 {
     if (M.dirty) rebuildModel(c, /*allowEmbedSync=*/true);
     View& v = V(c);
@@ -6715,17 +7103,60 @@ void mouse(void*, CuCanvas c, const CuMouseEvent* e)
                 dragEmbedGrip(v, e->pos);
                 if (!viewAlive(&v)) return;
             } else if (v.drag.hbarPart || v.drag.embedVBarPart || v.drag.rowsVBarPart) {
-            } else if (v.drag.tqc) {           // a track Quick Control: the gesture's next value; the slot shows it until the next read
-                float range = (e->modifiers & CU_MOD_SHIFT) ? 2000.f : 200.f;
+            } else if (v.drag.tqc) {           // a track Quick Control: lazy gesture begin + smooth Shift fine-drag re-anchor
+                bool curShift = (e->modifiers & CU_MOD_SHIFT) != 0;
+                if (v.drag.began && curShift != v.drag.shift) {
+                    v.drag.start = v.drag.lastY;
+                    v.drag.startValue = v.drag.curValue;
+                    v.drag.shift = curShift;
+                } else if (!v.drag.began) {
+                    v.drag.shift = curShift;
+                }
+                float range = curShift ? 2000.f : 200.f;
                 double nv = std::clamp(v.drag.startValue + (v.drag.start - e->pos.y) / range, 0.0, 1.0);
+                if (!v.drag.began) {
+                    if (std::fabs(e->pos.y - v.drag.start) < 2.f || std::fabs(nv - v.drag.startValue) <= 1e-6) {
+                        return;
+                    }
+                    flushWheelEdit();
+                    if (H->trackQcEdit(v.drag.tqcTrack, v.drag.tqcSlot, CU_QC_EDIT_BEGIN, 0) != 0) {
+                        H->log(H, CU_LOG_WARN, "track QC edit: slot %d of track %p refused", v.drag.tqcSlot + 1, (void*)v.drag.tqcTrack);
+                        endDrag(v);
+                        H->canvasInvalidate(c);
+                        return;
+                    }
+                    v.drag.began = true;
+                }
+                v.drag.lastY = e->pos.y;
+                v.drag.curValue = nv;
                 if (H->trackQcEdit(v.drag.tqcTrack, v.drag.tqcSlot, CU_QC_EDIT_PERFORM, nv) == 0)
                     for (Row& r : M.rows)
                         if (r.track == v.drag.tqcTrack) r.qc[v.drag.tqcSlot].normalized = nv;
             } else {
                 Card* card = nullptr;
                 if (Param* p = findParam(v.drag.insert, v.drag.paramId, &card)) {
-                    float range = (e->modifiers & CU_MOD_SHIFT) ? 2000.f : 200.f;
-                    setParam(c, *card, *p, v.drag.startValue + (v.drag.start - e->pos.y) / range);
+                    bool curShift = (e->modifiers & CU_MOD_SHIFT) != 0;
+                    if (v.drag.began && curShift != v.drag.shift) {
+                        v.drag.start = v.drag.lastY;
+                        v.drag.startValue = v.drag.curValue;
+                        v.drag.shift = curShift;
+                    } else if (!v.drag.began) {
+                        v.drag.shift = curShift;
+                    }
+                    float range = curShift ? 2000.f : 200.f;
+                    double raw = std::clamp(v.drag.startValue + (v.drag.start - e->pos.y) / range, 0.0, 1.0);
+                    double qv = quantizeParam(*p, raw);
+                    if (!v.drag.began) {
+                        if (std::fabs(e->pos.y - v.drag.start) < 2.f || qv == p->value) {
+                            return;
+                        }
+                        flushWheelEdit();
+                        H->paramBeginEdit(card->insert, v.drag.paramId);
+                        v.drag.began = true;
+                    }
+                    v.drag.lastY = e->pos.y;
+                    v.drag.curValue = raw;
+                    setParam(c, *card, *p, raw);
                 }
             }
             H->canvasInvalidate(c);
@@ -6764,10 +7195,10 @@ void mouse(void*, CuCanvas c, const CuMouseEvent* e)
             int dr = -1;
             QcHit th;
             if (!v.cf.open && !v.dd.open && !v.drag.on && ownsEmbeds(v) && hitHeader(v, e->pos, hr, xc)) {
-                v.focusSearch = nullptr;
+                leaveSearch(v);
                 openRowMenu(v, hr, e->pos);
             } else if (!v.cf.open && !v.dd.open && !v.drag.on && hitTqc(v, e->pos, dr, th) && th.slot >= 0 && M.rows[dr].qcOk) {
-                v.focusSearch = nullptr;
+                leaveSearch(v);
                 openRowMenu(v, dr, e->pos, th.slot);   // a drawer slot: Learn, Clear
             }
             return;
@@ -6801,14 +7232,14 @@ void mouse(void*, CuCanvas c, const CuMouseEvent* e)
         // Settings menu & gear button
         if (hasSettingsBtn(v) && inside(settingsBtnRect(v), e->pos)) {
             if (e->kind == CU_MOUSE_DOWN) {
-                v.focusSearch = nullptr;
+                leaveSearch(v);
                 setSettingsOpen(v, !v.settingsOpen);
             }
             return;
         }
         if (hasWindowBtn(v) && inside(windowBtnRect(v), e->pos)) {
             if (e->kind == CU_MOUSE_DOWN) {
-                v.focusSearch = nullptr;
+                leaveSearch(v);
                 if (v.settingsOpen) setSettingsOpen(v, false);
                 if (v.isWindow) H->postToUi(H, [](void*) { H->log(H, CU_LOG_INFO, "window: brought back to the Lower Zone"); bringBack(); }, nullptr);   // not while this canvas handles the click: closing destroys it
                 else if (windowOpen()) requestCloseWindow();
@@ -6835,7 +7266,7 @@ void mouse(void*, CuCanvas c, const CuMouseEvent* e)
 
         CuInsert gripIns = nullptr;
         if (int grip = hitEmbedGrip(v, e->pos, &gripIns)) {
-            v.focusSearch = nullptr;
+            leaveSearch(v);
             auto git = v.embeds.find(gripIns);
             if (e->kind == CU_MOUSE_DOWN && git != v.embeds.end()) {
                 endDrag(v);
@@ -6851,7 +7282,7 @@ void mouse(void*, CuCanvas c, const CuMouseEvent* e)
         }
 
         if (int part = hitHBar(v, e->pos)) {
-            v.focusSearch = nullptr;
+            leaveSearch(v);
             if (part == HBAR_THUMB && e->kind == CU_MOUSE_DOWN) {
                 v.drag = {};
                 v.drag.on = true; v.drag.hscroll = true; v.drag.start = e->pos.x; v.drag.startScroll = v.hscroll;
@@ -6877,7 +7308,7 @@ void mouse(void*, CuCanvas c, const CuMouseEvent* e)
 
         // the rows' vertical scrollbar
         if (int part = hitRowsVBar(v, e->pos)) {
-            v.focusSearch = nullptr;
+            leaveSearch(v);
             Layout L = buildLayout(v);
             float maxS = std::max(0.f, L.totalH - L.areaH);
             if (part == VBAR_THUMB && e->kind == CU_MOUSE_DOWN) {
@@ -6903,7 +7334,7 @@ void mouse(void*, CuCanvas c, const CuMouseEvent* e)
 
         // the modulators' divider: drag it to resize the two sides, double-click to go back to the automatic width
         if (hitDivider(v, e->pos)) {
-            v.focusSearch = nullptr;
+            leaveSearch(v);
             if (e->kind == CU_MOUSE_DOUBLE) {
                 if (S.splitW > 0) {
                     S.splitW = 0;
@@ -6928,7 +7359,7 @@ void mouse(void*, CuCanvas c, const CuMouseEvent* e)
             int hr = -1;
             bool close = false, qc = false, mod = false;
             if (hitHeader(v, e->pos, hr, close, &qc, &mod)) {
-                v.focusSearch = nullptr;
+                leaveSearch(v);
                 if (e->kind == CU_MOUSE_DOWN) {
                     if (close) closeRow(hr), rebuildModel(modelCanvas(), /*allowEmbedSync=*/true);
                     else if (qc) setTqcOpen(hr, !M.rows[hr].qcOpen, "the row header's QC button");
@@ -6939,7 +7370,7 @@ void mouse(void*, CuCanvas c, const CuMouseEvent* e)
                 return;
             }
             if (hitAddBtn(v, e->pos)) {
-                v.focusSearch = nullptr;
+                leaveSearch(v);
                 if (e->kind == CU_MOUSE_DOWN) addRow();
                 H->canvasInvalidate(c);
                 return;
@@ -6950,21 +7381,23 @@ void mouse(void*, CuCanvas c, const CuMouseEvent* e)
             int dr = -1;
             QcHit th;
             if (hitTqc(v, e->pos, dr, th)) {
-                v.focusSearch = nullptr;
+                leaveSearch(v);
                 clearSelection();
-                tqcPress(v, dr, th, e->pos, e->kind == CU_MOUSE_DOUBLE);
+                tqcPress(v, dr, th, e->pos, e->kind == CU_MOUSE_DOUBLE, e->modifiers);
                 if (viewAlive(&v)) H->canvasInvalidate(c);
                 return;
             }
         }
 
+        // The search field keeps its input for presses on a search field or its clear button (caret moves, another card's
+        // field); any other press leaves it first, before a menu, selector, drawer or drag starts.
         CuInsert prevFocus = v.focusSearch;
-        v.focusSearch = nullptr;
         RowEntry re{};
-        if (!hitRowEntry(v, e->pos, re)) { clearSelection(); if (prevFocus) H->canvasInvalidate(c); return; }
-        if (re.kind == RowKind::Note || re.kind == RowKind::Divider) { clearSelection(); if (prevFocus) H->canvasInvalidate(c); return; }
+        if (!hitRowEntry(v, e->pos, re)) { leaveSearch(v); clearSelection(); if (prevFocus) H->canvasInvalidate(c); return; }
+        if (re.kind == RowKind::Note || re.kind == RowKind::Divider) { leaveSearch(v); clearSelection(); if (prevFocus) H->canvasInvalidate(c); return; }
 
         if (re.kind == RowKind::Embed) {
+            leaveSearch(v);
             CuRect er = entryScreenRect(v, re);
             auto eit = v.embeds.find(re.insert);
             if (eit == v.embeds.end()) return;
@@ -7060,7 +7493,7 @@ void mouse(void*, CuCanvas c, const CuMouseEvent* e)
                 CuRect st = stripRect(er);
                 if (inside(st, e->pos)) {
                     QcHit sh = hitQcStrip(st, e->pos);
-                    if (sh.part != QH_NONE) qcPress(v, M.cards[re.cardIdx], sh, e->pos, e->kind == CU_MOUSE_DOUBLE, st);
+                    if (sh.part != QH_NONE) qcPress(v, M.cards[re.cardIdx], sh, e->pos, e->kind == CU_MOUSE_DOUBLE, st, e->modifiers);
                     return;
                 }
             }
@@ -7097,6 +7530,7 @@ void mouse(void*, CuCanvas c, const CuMouseEvent* e)
 
         QcHit qh;
         int btn = hitCardButton(v, re, e->pos, &qh);
+        if (btn != BTN_SEARCH && btn != BTN_CLEAR) leaveSearch(v);
         // The selection stays while the buttons of the cards are used; a click on anything else of the rack clears it.
         if (btn == BTN_NAME || btn == BTN_STRIP_NAME) {
             if (e->kind == CU_MOUSE_DOWN) {
@@ -7110,7 +7544,7 @@ void mouse(void*, CuCanvas c, const CuMouseEvent* e)
             btn != BTN_VIEW_QC && btn != BTN_VIEW_LIST && btn != BTN_ADD)
             clearSelection();
         if (btn == BTN_QC) {
-            qcPress(v, M.cards[re.cardIdx], qh, e->pos, e->kind == CU_MOUSE_DOUBLE, entryScreenRect(v, re));
+            qcPress(v, M.cards[re.cardIdx], qh, e->pos, e->kind == CU_MOUSE_DOUBLE, entryScreenRect(v, re), e->modifiers);
             return;
         }
         if (btn == BTN_VSCROLL) {
@@ -7137,7 +7571,7 @@ void mouse(void*, CuCanvas c, const CuMouseEvent* e)
         Card& card = M.cards[ci];
         if (cardQc(card)) { if (prevFocus) H->canvasInvalidate(c); return; }   // no list under the Quick Controls
         int p = rowAt(v, ci, entryScreenRect(v, re), e->pos);
-        if (p < 0 || card.params[p].readOnly) { H->canvasInvalidate(c); return; }
+        if (p < 0 || p >= (int)card.params.size() || card.params[p].readOnly) { H->canvasInvalidate(c); return; }
         ensureParamVal(card, card.params[p]);
         if (e->kind == CU_MOUSE_DOUBLE) {
             endDrag(v);
@@ -7145,11 +7579,14 @@ void mouse(void*, CuCanvas c, const CuMouseEvent* e)
         } else {
             endDrag(v);
             v.drag.on = true;
+            v.drag.began = false;
             v.drag.insert = card.insert;
             v.drag.paramId = card.params[p].info.id;
             v.drag.start = e->pos.y;
+            v.drag.lastY = e->pos.y;
             v.drag.startValue = card.params[p].value;
-            H->paramBeginEdit(card.insert, v.drag.paramId);
+            v.drag.curValue = card.params[p].value;
+            v.drag.shift = (e->modifiers & CU_MOD_SHIFT) != 0;
             H->canvasCaptureMouse(c, 1);
         }
         H->canvasInvalidate(c);
@@ -7187,7 +7624,7 @@ void mouse(void*, CuCanvas c, const CuMouseEvent* e)
             int dr = -1;
             QcHit th;
             if ((e->modifiers & CU_MOD_CTRL) && hitTqc(v, e->pos, dr, th) && th.slot >= 0) {
-                tqcStep(M.rows[dr], th.slot, e->wheelY * 0.01);
+                wheelTqcEdit(M.rows[dr], th.slot, e->wheelY * 0.01);
                 H->canvasInvalidate(c);
                 return;
             }
@@ -7205,14 +7642,16 @@ void mouse(void*, CuCanvas c, const CuMouseEvent* e)
                 if (wit != v.embeds.end() && stripOn(wit->second) && inside(stripRect(er), e->pos)) wh = hitQcStrip(stripRect(er), e->pos);
             }
             if (wh.slot >= 0) {
-                M.qcUi[wc.insert].sel = wh.slot;
-                const CuQcSlot& s = wc.qc[wh.slot];
-                if (Param* prm = (s.assigned && s.paramKnown && wc.active) ? findParam(wc.insert, s.paramId) : nullptr) {
-                    prm->value = H->paramGet(wc.insert, prm->info.id);
-                    double step = prm->info.stepCount > 0 ? 1.0 / prm->info.stepCount : 0.01;
-                    oneShotEdit(c, wc, *prm, prm->value + e->wheelY * step);
+                if (!anyParamDrag()) {
+                    M.qcUi[wc.insert].sel = wh.slot;
+                    const CuQcSlot& s = wc.qc[wh.slot];
+                    if (Param* prm = (s.assigned && s.paramKnown && wc.active) ? findParam(wc.insert, s.paramId) : nullptr) {
+                        prm->value = H->paramGet(wc.insert, prm->info.id);
+                        double step = prm->info.stepCount > 0 ? 1.0 / prm->info.stepCount : 0.01;
+                        wheelParamEdit(c, wc, *prm, prm->value + e->wheelY * step);
+                    }
+                    H->canvasInvalidate(c);
                 }
-                H->canvasInvalidate(c);
                 return;
             }
         }
@@ -7240,11 +7679,11 @@ void mouse(void*, CuCanvas c, const CuMouseEvent* e)
             } else {
                 Card& card = M.cards[re.cardIdx];
                 int p = rowAt(v, re.cardIdx, entryScreenRect(v, re), e->pos);
-                if ((e->modifiers & CU_MOD_CTRL) && p >= 0) {
+                if ((e->modifiers & CU_MOD_CTRL) && p >= 0 && p < (int)card.params.size()) {
                     Param& prm = card.params[p];
                     ensureParamVal(card, prm);
                     double step = prm.info.stepCount > 0 ? 1.0 / prm.info.stepCount : 0.01;
-                    oneShotEdit(c, card, prm, prm.value + e->wheelY * step);
+                    wheelParamEdit(c, card, prm, prm.value + e->wheelY * step);
                 } else {
                     CardView& cv = cardView(v, re.cardIdx);
                     float maxS = std::max(0.f, cv.visible.size() * kRowH - listRect(entryScreenRect(v, re)).h);
@@ -7299,6 +7738,7 @@ void copyText(const std::string& u)
 int key(void*, CuCanvas c, const CuKeyEvent* e)
 {
     View& v = V(c);
+    syncTextInput(v);                     // a field cleared meanwhile ends input first
     if (v.cf.open) {                      // the remove-all question: Enter = yes, Esc = no, nothing else gets through
         if (e->down && e->vkey == VK_ESCAPE) confirmAnswer(v, false);
         else if (e->down && e->vkey == VK_RETURN) confirmAnswer(v, true);
@@ -7326,7 +7766,7 @@ int key(void*, CuCanvas c, const CuKeyEvent* e)
     if (e->down && anyLearning() && !(e->modifiers & (CU_MOD_CTRL | CU_MOD_ALT))) {
         // Cubase's learn keyboard hook, kept: Esc ends learn, Tab / arrows move the selected slot, Delete clears it.
         // A search field that has the focus keeps its keys (arrows, Backspace, Delete): only Esc is learn's then.
-        bool typing = v.focusSearch && v.cv.count(v.focusSearch);
+        bool typing = v.focusSearch && v.cv.count(v.focusSearch) && searchLive(v);
         std::vector<CuInsert> on;
         for (const auto& kv : M.qcUi) if (kv.second.learning) on.push_back(kv.first);
         if (e->vkey == VK_ESCAPE) { stopAllLearn("Esc"); return 1; }
@@ -7356,7 +7796,7 @@ notLearnKey:
         closeRowMenu(v);
         return 1;
     }
-    if (!v.focusSearch || !v.cv.count(v.focusSearch)) return 0;
+    if (!v.focusSearch || !v.cv.count(v.focusSearch) || !searchLive(v)) return 0;   // no caret: the keys are Cubase's
     CardView& cv = v.cv[v.focusSearch];
     std::string& s = cv.search;
     size_t& at = v.caret;
@@ -7394,10 +7834,11 @@ notLearnKey:
     else if (e->down && e->vkey == VK_END) { moveTo(s.size()); edited = false; }
     else if (e->down && e->vkey == VK_ESCAPE) { if (s.empty()) v.focusSearch = nullptr; s.clear(); at = anchor = 0; }
     else if (e->down && (e->vkey == VK_RETURN || e->vkey == VK_TAB)) v.focusSearch = nullptr;
-    else return e->down ? 1 : 0;
+    else return (e->down && !v.tiOn) ? 1 : 0;   // with the core's text input the core keeps it from Cubase anyway
     v.caretT0 = nowMs();
     if (edited) cv.scroll = 0;
     H->canvasInvalidate(c);
+    syncTextInput(v);                     // caret moved, or Enter / Esc / Tab left the field
     return 1;
 }
 
@@ -7407,6 +7848,7 @@ void focus(void*, CuCanvas c, int focused)
     if (focused) v.activeAt = nowMs();
     bool changed = false;
     if (!focused && v.focusSearch) { v.focusSearch = nullptr; changed = true; }
+    syncTextInput(v);                     // the core ended input (it calls focus(c, 0)) or the canvas lost the focus
     if (!focused && v.dd.open) { closeDropdown(v); return; }
     if (!focused && v.settingsOpen) { setSettingsOpen(v, false); return; }
     if (!focused && v.rm.open) { closeRowMenu(v); return; }
@@ -7450,7 +7892,13 @@ void timer(void*, CuCanvas c)
 {
     pollSettings(false);
     if (!viewAlive(static_cast<View*>(H->canvasData(c)))) return;
-    if (M.dirty || M.needsMeasure) { rebuildModel(c, /*allowEmbedSync=*/true); return; }
+    syncTextInput(V(c));              // a field cleared by a model change, a fold or a view switch ends input here
+    if (M.wheel.active && nowMs() - M.wheel.lastMs >= kWheelEditIdleMs) flushWheelEdit();
+    if (M.dirty || M.needsMeasure) {
+        rebuildModel(c, /*allowEmbedSync=*/true);
+        if (View* rv = static_cast<View*>(H->canvasData(c)); viewAlive(rv)) syncTextInput(*rv);   // a focused card that left
+        return;
+    }
     View& v = V(c);
     if (!ownsEmbeds(v)) return;       // a placeholder: nothing of the cards is on screen to keep current
     if (v.heavyPending && H->canvasVisible(c)) {
@@ -7536,6 +7984,7 @@ void timer(void*, CuCanvas c)
                 if (!s.assigned || !s.paramKnown) continue;
                 Param* p = findParam(card.insert, s.paramId);
                 if (!p || (paramDrag(v.drag) && v.drag.insert == card.insert && v.drag.paramId == p->info.id)) continue;
+                if (M.wheel.active && !M.wheel.tqc && M.wheel.insert == card.insert && M.wheel.paramId == p->info.id) continue;
                 double val = H->paramGet(card.insert, p->info.id);
                 if (std::fabs(val - p->value) > 1e-6) { p->value = val; updateDisplay(card, *p); changed = true; }
             }
@@ -7543,6 +7992,10 @@ void timer(void*, CuCanvas c)
             qcUs += (double)(q1.QuadPart - q0.QuadPart) * 1e6 / (double)qpcFreq().QuadPart;
         }
         if (!onScreen || folded || cardQc(card)) continue;
+        // Fallback for plug-ins that change parameter count without calling restartComponent (or on older cores).
+        if (card.paramsLoaded && H->paramCount(card.insert) != card.rawParamCount) {
+            if (refreshCardParams(c, card)) { widthGrew = true; changed = true; }
+        }
         CardView& cv = cardView(v, ci);
         if (cv.visible.empty()) continue;
         CuRect lr = listRect(r);
@@ -7553,6 +8006,7 @@ void timer(void*, CuCanvas c)
             if (pi < 0 || pi >= (int)card.params.size()) break;
             Param& p = card.params[pi];
             if (paramDrag(v.drag) && v.drag.insert == card.insert && v.drag.paramId == p.info.id) continue;
+            if (M.wheel.active && !M.wheel.tqc && M.wheel.insert == card.insert && M.wheel.paramId == p.info.id) continue;
             ensureParamVal(card, p);
             double val = H->paramGet(card.insert, p.info.id);
             if (std::fabs(val - p.value) > 1e-6) {
@@ -7616,6 +8070,7 @@ void created(void*, CuCanvas c)
 void detached(void*, CuCanvas c)
 {
     View& v = V(c);
+    flushWheelEdit();
     endDrag(v);
     v.settingsOpen = false;
     v.dd = {};
@@ -7627,6 +8082,7 @@ void destroyed(void*, CuCanvas c)
     View* v = static_cast<View*>(H->canvasData(c));
     if (!v) return;
     if (visApi()) H->canvasSetVisibilityCallback(c, nullptr, nullptr);
+    flushWheelEdit();
     endDrag(*v);
     stopAllLearn("the card view was destroyed");
     closeAllEmbedsSilent(*v);
@@ -7639,6 +8095,13 @@ void destroyed(void*, CuCanvas c)
         g_win = nullptr;
         if (!g_dying) applyOwnership();
     }
+}
+
+void mouse(void*, CuCanvas c, const CuMouseEvent* e)
+{
+    mouseImpl(c, e);
+    View* v = static_cast<View*>(H->canvasData(c));
+    if (viewAlive(v)) syncTextInput(*v);   // a click in a field begins or moves input, a click elsewhere ends it
 }
 
 CuCanvasClass g_cls{ nullptr, paint, resized, mouse, key, focus, timer, destroyed, created, detached };
@@ -7673,7 +8136,7 @@ extern "C" CU_EXPORT int CubaysModMain(const CuHost* host)
 
     CuZoneTabDesc d{};
     d.id = "InsertRackID";
-    d.title = L"Inserts";
+    d.title = L"Inserts";            // the mod's own name stays English in every language
     d.priority = 1060;               // right after Modulators (1050)
     d.canvas = &g_cls;
     int rc = H->zoneTabRegister(H, &d);
@@ -7690,6 +8153,7 @@ extern "C" CU_EXPORT int CubaysModMain(const CuHost* host)
 extern "C" CU_EXPORT void CubaysModExit(void)
 {
     g_dying = true;                     // the core destroys the window after this: no ownership moves, the Lower Zone views go with the mod
+    flushWheelEdit();
     stopAllLearn("the mod unloads");
     forEachView([](View& v) {
         if (visApi()) H->canvasSetVisibilityCallback(v.canvas, nullptr, nullptr);

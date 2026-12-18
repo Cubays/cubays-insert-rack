@@ -1,5 +1,7 @@
 # Insert Rack
 
+English | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [日本語](README.ja.md)
+
 Adds an **Inserts** tab to the Project window's Lower Zone (next to Modulators).
 It shows a track's insert chain from left to right, one card per plugin (by default the selected track's; see Rows below):
 
@@ -8,6 +10,11 @@ It shows a track's insert chain from left to right, one card per plugin (by defa
 - **↗ Editor** — opens the plugin window
 - **Search** — filters the parameter list by name (Esc clears, Enter/Tab leaves the field)
 - **Parameter rows** — knob + name + value text as the plugin formats it
+
+Requirements: **Cubase 16.0.5** (licensed copy; Cubays and Insert Rack are not affiliated with Steinberg) and **Cubays 1.0.0** or later.
+
+1. Open Cubase **Settings > Mods** (or the Lower Zone **Mods** tab) and click **Install .zip**, then pick `insert-rack-1.0.0.zip`.
+2. Or unpack the `insert-rack` folder into `%APPDATA%\Cubays\mods\insert-rack\`.
 
 Each card's chevron (left end of its header) folds it to a narrow strip: the name reads bottom to top, power, bypass, the editor button and the
 plug-in chooser stay on it (Ctrl+click on the editor button embeds the GUI beside the strip, the card stays folded), and a click on the chevron unfolds it (power, bypass, the editor button and the chooser do their own work). A strip too low for all of them
@@ -25,13 +32,12 @@ embedded plug-in GUIs included: a GUI stays open in its row while you switch tra
 of them embeds it and the other row says "Open in row N" where it would be. A disabled track's row says "Track disabled" and shows its cards again when the track is
 enabled; the row of a deleted track closes. Hidden tracks and tracks in a collapsed folder keep working in their rows. With many rows the window scrolls up and down
 (wheel, Shift + wheel for sideways; the scrollbar; middle-button drag) and can be made taller. Rows stay across track switches and while the window is closed (the Lower Zone shows the following row; the window's other rows, with their tracks, are there again when it opens; their embedded GUIs close with it and come back); closing or switching the project goes back to one row.
-Needs a core with the track API (Cubays 0.7.0); on an older core the rack is one row that follows the selection, without headers and without the add button.
 
 **Deleting a row:** the cross at the top right of its header (it lights up under the pointer; not on the last row), or a right-click on the header and "Delete row".
 
-**Track Quick Controls.** In the window, the **QC** button on a row's header (or "Quick Controls" in its right-click menu) opens a drawer under the row's cards with the 8 Quick Controls of the row's track: the Inspector's Quick Controls section, not a plug-in's own (the cards' QC view shows those). It works for every row's track, selected in Cubase or not, and follows the row when its track changes. Each slot shows what it targets (the plug-in, or the track for its own channel), the parameter's name and value, and a knob (an on / off button for a switch); drag the knob or the value to change it (Shift = fine), Ctrl + wheel steps it. The edits are gestures like turning the Inspector's knob: they write automation in Write mode. An empty slot shows Cubase's plus: click it and touch a parameter of the track (in an embedded GUI, on a card, in Cubase) to assign it. **Learn** at the left is Cubase's own learn (the same as the Inspector's, into the selected slot; it stays on until you press it again or edit a slot on the drawer); the slot's name opens Learn and Clear; the trash can clears all slots after a question. The buttons under Learn are the Inspector's header buttons: **Get Default QCs from Plug-in** (the refresh icon, only on a track whose instrument has factory Quick Controls; it puts the plug-in's own 8 back, with no question and no undo, as in Cubase), then the trash can, then **Read all** (R) and **Write all** (W) as one joined pair, as in the Inspector, for the track's Quick Control devices (Write on turns Read on with it; Write off leaves Read on). They show Cubase's state, so the Inspector's own buttons and the drawer follow each other. Their tooltips are Cubase's. Learn started here goes off when the drawer, the row or the window closes, or the row's track changes. The Lower Zone has no drawer (too little room). Needs Cubays 0.8.0; on an older core there is no QC button, and without 0.11.0 the drawer has no Get Default QCs, Read all and Write all.
+**Track Quick Controls.** In the window, the **QC** button on a row's header (or "Quick Controls" in its right-click menu) opens a drawer under the row's cards with the 8 Quick Controls of the row's track: the Inspector's Quick Controls section, not a plug-in's own (the cards' QC view shows those). It works for every row's track, selected in Cubase or not, and follows the row when its track changes. Each slot shows what it targets (the plug-in, or the track for its own channel), the parameter's name and value, and a knob (an on / off button for a switch); drag the knob or the value to change it (Shift = fine), Ctrl + wheel steps it. The edits are gestures like turning the Inspector's knob: they write automation in Write mode. An empty slot shows Cubase's plus: click it and touch a parameter of the track (in an embedded GUI, on a card, in Cubase) to assign it. **Learn** at the left is Cubase's own learn (the same as the Inspector's, into the selected slot; it stays on until you press it again or edit a slot on the drawer); the slot's name opens Learn and Clear; the trash can clears all slots after a question. The buttons under Learn are the Inspector's header buttons: **Get Default QCs from Plug-in** (the refresh icon, only on a track whose instrument has factory Quick Controls; it puts the plug-in's own 8 back, with no question and no undo, as in Cubase), then the trash can, then **Read all** (R) and **Write all** (W) as one joined pair, as in the Inspector, for the track's Quick Control devices (Write on turns Read on with it; Write off leaves Read on). They show Cubase's state, so the Inspector's own buttons and the drawer follow each other. Their tooltips are Cubase's. Learn started here goes off when the drawer, the row or the window closes, or the row's track changes. The Lower Zone has no drawer (too little room).
 
-**Modulators.** In the window, each row shows Cubase's own Modulators panel of its track, the one the Lower Zone's Modulators tab shows, but pinned to the row's track whether or not it is selected in Cubase: the toolbar, the cards with the modulators' own GUIs, Add Modulator, the card menus (rename, replace, remove, ...), dragging a card to reorder, the connections under each card and learn all work as in Cubase, and the panel's open-in-window button opens Cubase's Modulators window for the track (or brings it to front). The panel sits beside the inserts, right of a "Modulators" divider, and fills the rest of the row; drag the divider to give the inserts or the panel more room (double-click it for the automatic width; the width is remembered). The "Mod" button in a row's header (or "Modulators below" in its right-click menu) puts the panel under the inserts instead, across the row (the last choice is what new rows and the next session start with). The panel scrolls its cards sideways itself (wheel included); the inserts have their own scrollbar. A track that is in two rows shows the panel in both. A track that cannot have modulators, or is disabled, shows no panel; neither does a hidden track or a track in a collapsed folder, unless it is the one selected in Cubase (its inserts keep working). The Lower Zone shows no modulators (too little room). Needs Cubays 0.14.0; on an older core the rows show no modulators.
+**Modulators.** In the window, each row shows Cubase's own Modulators panel of its track, the one the Lower Zone's Modulators tab shows, but pinned to the row's track whether or not it is selected in Cubase: the toolbar, the cards with the modulators' own GUIs, Add Modulator, the card menus (rename, replace, remove, ...), dragging a card to reorder, the connections under each card and learn all work as in Cubase, and the panel's open-in-window button opens Cubase's Modulators window for the track (or brings it to front). The panel sits beside the inserts, right of a "Modulators" divider, and fills the rest of the row; drag the divider to give the inserts or the panel more room (double-click it for the automatic width; the width is remembered). The "Mod" button in a row's header (or "Modulators below" in its right-click menu) puts the panel under the inserts instead, across the row (the last choice is what new rows and the next session start with). The panel scrolls its cards sideways itself (wheel included); the inserts have their own scrollbar. A track that is in two rows shows the panel in both. A track that cannot have modulators, or is disabled, shows no panel; neither does a hidden track or a track in a collapsed folder, unless it is the one selected in Cubase (its inserts keep working). The Lower Zone shows no modulators (too little room).
 
 **Key command.** Settings > Key Commands > Cubays has "Insert Rack - Open / close window": it opens the window, and when the window is already open it sends the cards back to the Lower Zone, like the toolbar's arrow button. It has no default key (Cubays mods cannot set one); bind any key there.
 
@@ -44,8 +50,8 @@ has the focus it keeps its keys.
 
 One view at a time owns the cards and the embedded GUIs: the window's while it is open, else the Lower Zone's. The Lower Zone then
 shows "Opened in a window" with a window icon (click: the window comes to the front) and a **Bring back** button (it closes the window); the embedded GUIs the window had come back to the
-Lower Zone when it closes (not when the project closes: the old project's embedded GUIs are not brought back). With several projects open
-only one Lower Zone view, the one you used last, owns the cards; the others say "Shown in another project window", with a window icon that makes that view take the cards (the active project's Lower Zone only). Needs a core with editor windows (0.5.0); without it the button only writes a line to the log.
+Lower Zone when it closes (not when the project closes: the old project's embedded GUIs are not brought back). With several projects open and no window, the cards belong to the active project's Lower Zone; the Lower Zone of
+each other project shows only "Shown in the active project" (no icon, no button). While the window is open, every project's Lower Zone shows "Opened in a window", the icon and **Bring back**.
 
 | Gesture | Effect |
 |---|---|
@@ -66,7 +72,7 @@ Settings (`%APPDATA%\Cubays\settings\insert-rack.json`):
 
 Read-only parameters (meters, gain-reduction readouts) are listed but cannot be edited.
 
-Limits in 0.1.0: VST3 inserts on audio-type channels (audio, instrument, group, FX).
+Limits: VST3 inserts on audio-type channels (audio, instrument, group, FX).
 MIDI tracks are not shown. Plugins without a VST3 edit controller get a card with no parameter list.
 
 ## Building
@@ -82,6 +88,6 @@ cmake -S . -B build -G "NMake Makefiles" -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build
 ```
 
-The staged mod folder (`mod.json`, `insert-rack.dll`) and `insert-rack-0.16.2.zip` come out in `dist\`. To install, copy
+The staged mod folder (`mod.json`, `insert-rack.dll`, `CHANGELOG.md`, `CHANGELOG.zh-CN.md`) and `insert-rack-1.0.0.zip` come out in `dist\`. To install, copy
 `dist\insert-rack` to `%APPDATA%\Cubays\mods\insert-rack`, or use Cubays' "Install .zip". The mod is built against the Cubays mod
-SDK in `sdk/` (MIT); `sdk/CUBAYS_VERSION` names the Cubays version that copy came from. The guide for mod authors is `sdk/docs/MODS.md`.
+SDK in `sdk/` (MIT); `sdk/CUBAYS_VERSION` names the Cubays version that copy came from. The guide for mod authors is `sdk/docs/MODS.md` (task index: `sdk/docs/API-INDEX.md`).
