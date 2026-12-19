@@ -13,16 +13,16 @@ It shows a track's insert chain from left to right, one card per plugin (by defa
 - **Search** — filters the parameter list by name (Esc clears, Enter/Tab leaves the field)
 - **Parameter rows** — knob + name + value text as the plugin formats it
 
-Requirements: **Cubase 16.0.5** (licensed copy; Cubays and Insert Rack are not affiliated with Steinberg) and **Cubays 1.0.0** or later.
+Requirements: **Cubase 16.0.10** (licensed copy; Cubays and Insert Rack are not affiliated with Steinberg) and **Cubays 1.2.0** or later.
 
-1. Open Cubase **Settings > Mods** (or the Lower Zone **Mods** tab) and click **Install .zip**, then pick `insert-rack-1.0.1.zip`.
+1. Open Cubase **Settings > Mods** (or the Lower Zone **Mods** tab) and click **Install .zip**, then pick `insert-rack-1.2.0.zip`.
 2. Or unpack the `insert-rack` folder into `%APPDATA%\Cubays\mods\insert-rack\`.
 
 Each card's chevron (left end of its header) folds it to a narrow strip: the name reads bottom to top, power, bypass, the editor button and the
 plug-in chooser stay on it (Ctrl+click on the editor button embeds the GUI beside the strip, the card stays folded), and a click on the chevron unfolds it (power, bypass, the editor button and the chooser do their own work). A strip too low for all of them
 drops the plug-in chooser first, then the editor button, bypass and power; the chevron always stays. Folding a card whose plug-in GUI is embedded keeps the embed open beside the strip; unfolding
 puts the card body back between the header and the GUI. A card keeps its fold state when you switch tracks, until the project changes (closing or switching the project clears it). **Settings > Mods > Insert Rack >
-Cards start folded** sets the state of the cards you have not folded or unfolded yourself (default: folded).
+Cards start folded** sets the state of the cards you have not folded or unfolded yourself (default: folded). The settings of the Insert Rack Settings menu (the gear button in the toolbar) are on that page too: Re-embed after switching tracks, Re-embed after switching Lower Zone tabs, Reopen Cubase window after closing embed, Default view and Always on Top. Page and menu are the same settings: a change in either shows in the other and takes effect in an open rack at once.
 
 Click a card's name (on a folded strip too) to select it; Ctrl+click adds or removes a card, Shift+click selects the cards from the last clicked one. Selected cards are drawn selected. Pressing power, bypass or the chevron of a card in a selection of two or more applies the new state to all of them. The selection stays while you use buttons on the cards; a click anywhere else in the rack, or a track change, clears it.
 
@@ -90,6 +90,6 @@ cmake -S . -B build -G "NMake Makefiles" -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build
 ```
 
-The staged mod folder (`mod.json`, `insert-rack.dll`, `CHANGELOG.md`, `CHANGELOG.zh-CN.md`) and `insert-rack-1.0.1.zip` come out in `dist\`. To install, copy
+The staged mod folder (`mod.json`, `insert-rack.dll`, `CHANGELOG.md`, `CHANGELOG.zh-CN.md`) and `insert-rack-1.2.0.zip` come out in `dist\`. To install, copy
 `dist\insert-rack` to `%APPDATA%\Cubays\mods\insert-rack`, or use Cubays' "Install .zip". The mod is built against the Cubays mod
 SDK in `sdk/` (MIT); `sdk/CUBAYS_VERSION` names the Cubays version that copy came from. The guide for mod authors is `sdk/docs/MODS.md` (task index: `sdk/docs/API-INDEX.md`).

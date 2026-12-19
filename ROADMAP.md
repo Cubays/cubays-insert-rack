@@ -1,4 +1,4 @@
-English | [简体中文](ROADMAP.zh-CN.md)
+English | [简体中文](ROADMAP.zh-CN.md) | [繁體中文](ROADMAP.zh-TW.md) | [日本語](ROADMAP.ja.md)
 
 # Insert Rack Roadmap
 
@@ -8,9 +8,8 @@ For what is already shipped, see [CHANGELOG](CHANGELOG.md).
 
 ## Next
 
-- Ship the `0.9.0`–`0.16.0` updates in the next release (track Quick Controls drawer with Inspector header buttons, pinned native Modulators panel with draggable splitter and below-inserts toggle, embedded card framing, and an Always on Top option for the Insert Rack window).
-- Faster opening and closing of the Insert Rack window, and smoother embedded plug-in GUIs when several move.
-- Shorter pauses when switching or opening projects, and small fixes (`Ctrl+wheel` over a Quick Controls slot selects it, minor redraw fixes).
+- Smoother embedded plug-in GUIs when several move.
+- Shorter pauses when switching or opening projects, and minor redraw fixes.
 
 ## Planned
 

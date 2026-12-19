@@ -51,7 +51,7 @@
 namespace {
 
 const CuHost* H = nullptr;
-constexpr const char* kVersion = "0.16.6";   // mod.json "version"
+constexpr const char* kVersion = "1.2.0";   // mod.json "version"
 
 // ---- layout constants (DIPs), from modulators.xml (one skin unit = 25 px) -------
 // Measured against Cubase 16.0.5's Modulators zone at 100 % scale. The canvas origin is the
@@ -409,6 +409,33 @@ void loadSettings()
             while (!v.empty() && std::isspace((unsigned char)v.back())) v.pop_back();
             if (v == "list" || v == "parameters" || v == "params") S.defaultQc = false;
         }
+    }
+}
+
+// The page reads only the exact forms it writes ("true" / "false", "qc" / "list"); this mod has always read more ("close", "0",
+// "params", ...). A value in the old form is stored again in the new one, once at start, so the page shows what the mod uses.
+void normalizeStoredSettings()
+{
+    if (!H || !H->settingGet || !H->settingSet) return;
+    auto trimLower = [](const char* raw) {
+        std::string v = lower(raw);
+        while (!v.empty() && std::isspace((unsigned char)v.front())) v.erase(v.begin());
+        while (!v.empty() && std::isspace((unsigned char)v.back())) v.pop_back();
+        return v;
+    };
+    for (const char* key : { kSetReembedTrack, kSetReembedTab, kSetReopenWin, kSetStartFolded, kSetAlwaysOnTop }) {
+        char buf[64]{};
+        if (H->settingGet(H, key, buf, sizeof buf) <= 0) continue;
+        std::string v = trimLower(buf);
+        if (v == "true" || v == "false") { if (v != buf) H->settingSet(H, key, v.c_str()); continue; }
+        if (v == "0" || v == "off" || v == "no" || v == "close") H->settingSet(H, key, "false");
+        else if (v == "1" || v == "on" || v == "yes" || v == "reopen") H->settingSet(H, key, "true");
+    }
+    char buf[64]{};
+    if (H->settingGet(H, kSetDefaultView, buf, sizeof buf) > 0) {
+        std::string v = trimLower(buf);
+        if (v == "list" || v == "parameters" || v == "params") { if (strcmp(buf, "list") != 0) H->settingSet(H, kSetDefaultView, "list"); }
+        else if (v == "qc" && v != buf) H->settingSet(H, kSetDefaultView, "qc");
     }
 }
 
@@ -3714,6 +3741,30 @@ void applyFoldDefault()
     forEachView([](View& v) { settleFolds(v); });
 }
 
+// "Default view" changed, on the page or in the settings menu: the cards that follow it change view (a learn on one that goes
+// back to the list ends); every view repaints, an open settings menu shows the new tick.
+bool g_defaultQcApplied = true;
+void applyDefaultView()
+{
+    if (g_defaultQcApplied == S.defaultQc) return;
+    g_defaultQcApplied = S.defaultQc;
+    for (const auto& c : M.cards)
+        if (isLearning(c.insert) && !cardQc(c)) setLearn(c.insert, false, "default view changed");
+    H->log(H, CU_LOG_INFO, "default parameter view: %s", S.defaultQc ? "Quick Controls" : "parameter list");
+    invalidateAll();
+}
+
+// "Always on Top" changed, on the page or in the settings menu: the open window follows at once.
+bool g_alwaysOnTopApplied = true;
+void applyAlwaysOnTop()
+{
+    if (g_alwaysOnTopApplied == S.alwaysOnTop) return;
+    g_alwaysOnTopApplied = S.alwaysOnTop;
+    if (g_win && alwaysOnTopApi()) H->floatWindowSetAlwaysOnTop(g_win, S.alwaysOnTop ? 1 : 0);
+    H->log(H, CU_LOG_INFO, "window always on top: %s", S.alwaysOnTop ? "on" : "off");
+    invalidateAll();
+}
+
 // The settings the mod reacts to: read again (at most once a second, force: now) from any view's timer, and when the
 // host says the page changed. The file is the truth: a hand edit of it applies too.
 void pollSettings(bool force)
@@ -3724,10 +3775,16 @@ void pollSettings(bool force)
     last = now;
     loadSettings();
     applyFoldDefault();
+    applyDefaultView();
+    applyAlwaysOnTop();
     applyOwnership();
 }
 
-void onSettingChanged(void*, const char*) { pollSettings(true); }
+void onSettingChanged(void*, const char*)
+{
+    pollSettings(true);
+    invalidateAll();                    // an open settings menu shows the ticks of the page's change
+}
 
 // The placeholder's button: the window closes, the owner is the Lower Zone view again.
 void bringBack()
@@ -6573,18 +6630,14 @@ void toggleSettingsMenuRow(View& v, int row)
         if (S.defaultQc != qc) {
             S.defaultQc = qc;
             saveDefaultView(qc);
-            // cards that follow the default change view: a learn on one that goes back to the list ends
-            for (const auto& c : M.cards)
-                if (isLearning(c.insert) && !cardQc(c)) setLearn(c.insert, false, "default view changed");
-            H->log(H, CU_LOG_INFO, "default parameter view: %s", qc ? "Quick Controls" : "parameter list");
+            applyDefaultView();         // cards that follow the default change view: a learn on one that goes back to the list ends
         }
         break;
     }
     case SM_ALWAYS_ON_TOP:
         S.alwaysOnTop = !S.alwaysOnTop;
         saveBoolSetting(kSetAlwaysOnTop, S.alwaysOnTop);
-        if (g_win && alwaysOnTopApi()) H->floatWindowSetAlwaysOnTop(g_win, S.alwaysOnTop ? 1 : 0);
-        H->log(H, CU_LOG_INFO, "window always on top: %s", S.alwaysOnTop ? "on" : "off");
+        applyAlwaysOnTop();
         break;
     }
     H->canvasInvalidate(v.canvas);
@@ -8125,14 +8178,17 @@ extern "C" CU_EXPORT int CubaysModMain(const CuHost* host)
     first.id = M.nextRowId++;
     M.rows.push_back(first);
     M.followId = first.id;
+    normalizeStoredSettings();
     loadSettings();
     g_foldDefaultApplied = S.startFolded;
+    g_defaultQcApplied = S.defaultQc;
+    g_alwaysOnTopApplied = S.alwaysOnTop;
     M.token = H->subscribe(H, onEvent, nullptr);
     if (!CU_HOST_HAS_FN(H, commandSetHandler))
         H->log(H, CU_LOG_INFO, "key command unavailable: this core has no commandSetHandler");
     else if (H->commandSetHandler(H, "toggleWindow", onToggleWindowCommand, nullptr) == 0)
         H->log(H, CU_LOG_WARN, "key command toggleWindow is not declared in mod.json");
-    if (CU_HOST_HAS_FN(H, settingSubscribe)) g_settingToken = H->settingSubscribe(H, onSettingChanged, nullptr);   // the page's "cards start folded"
+    if (CU_HOST_HAS_FN(H, settingSubscribe)) g_settingToken = H->settingSubscribe(H, onSettingChanged, nullptr);   // the page's settings (cards start folded, default view, always on top, ...)
 
     CuZoneTabDesc d{};
     d.id = "InsertRackID";

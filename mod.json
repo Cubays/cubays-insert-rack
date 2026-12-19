@@ -1,9 +1,9 @@
 {
   "id": "insert-rack",
   "name": "Insert Rack",
-  "version": "1.0.1",
+  "version": "1.2.0",
   "repo": "Cubays/cubays-insert-rack",
-  "minCubays": "1.0.0",
+  "minCubays": "1.2.0",
   "author": "Cubays",
   "description": {
     "en": "Selected track's insert chain in the Lower Zone, one card per plugin showing its Quick Controls or a searchable parameter list.",
@@ -26,6 +26,87 @@
       "hint": {
         "en": "A card folds to a narrow strip (name, power, bypass, the editor button and the plug-in chooser stay on it, as far as its height allows) and unfolds with a click on its arrow or name. On: cards without a fold state of their own start folded; off: they start unfolded. A card you fold or unfold keeps its state across track switches, until the project changes.",
         "zh": "卡片可以折叠成窄条（名称、电源、旁通、编辑器按钮和插件选择按钮在高度允许时仍可见），点它的箭头或名称再展开。开启：还没有折叠状态的卡片默认折叠；关闭：默认展开。你折叠或展开过的卡片，在切换轨道后保持当时的状态，直到工程改变为止。"
+      },
+      "default": true
+    },
+    {
+      "key": "reembedOnTrackSwitch",
+      "type": "bool",
+      "label": {
+        "en": "Re-embed after switching tracks",
+        "zh": "切换轨道后回来时重新嵌入"
+      },
+      "hint": {
+        "en": "A plug-in GUI embedded in a card closes when another track is selected. On: it is embedded again when you come back to the track; off: it stays closed. Also in the Insert Rack Settings menu (gear button in the toolbar).",
+        "zh": "选中其他轨道时，嵌入卡片的插件界面会关闭。开启：回到该轨道时重新嵌入；关闭：保持关闭。也在工具栏齿轮按钮的设置菜单里。"
+      },
+      "default": true
+    },
+    {
+      "key": "reembedOnTabSwitch",
+      "type": "bool",
+      "label": {
+        "en": "Re-embed after switching Lower Zone tabs",
+        "zh": "切换下区标签后回来时重新嵌入"
+      },
+      "hint": {
+        "en": "Embedded plug-in GUIs close when you leave this tab of the Lower Zone. On: they are embedded again when you come back; off: they stay closed. Also in the Insert Rack Settings menu (gear button in the toolbar).",
+        "zh": "离开下区中的这个标签时，嵌入的插件界面会关闭。开启：回到该标签时重新嵌入；关闭：保持关闭。也在工具栏齿轮按钮的设置菜单里。"
+      },
+      "default": true
+    },
+    {
+      "key": "reopenCubaseWindow",
+      "type": "bool",
+      "label": {
+        "en": "Reopen Cubase window after closing embed",
+        "zh": "关闭嵌入后恢复 Cubase 窗口"
+      },
+      "hint": {
+        "en": "If the plug-in's Cubase window was open when you embedded its GUI: on, it opens again when the embedded GUI closes; off, nothing opens. Also in the Insert Rack Settings menu (gear button in the toolbar).",
+        "zh": "嵌入插件界面前，该插件的Cubase窗口若是打开的：关闭嵌入后，开启则重新打开它，关闭则不打开。也在工具栏齿轮按钮的设置菜单里。"
+      },
+      "default": true
+    },
+    {
+      "key": "defaultView",
+      "type": "choice",
+      "label": {
+        "en": "Default view",
+        "zh": "默认显示"
+      },
+      "hint": {
+        "en": "What a card shows until you switch it with its QC / List switch. Also in the Insert Rack Settings menu (gear button in the toolbar).",
+        "zh": "卡片在你用它的QC/列表开关切换之前显示的内容。也在工具栏齿轮按钮的设置菜单里。"
+      },
+      "default": "qc",
+      "options": [
+        {
+          "value": "qc",
+          "label": {
+            "en": "Quick Controls",
+            "zh": "快速控制"
+          }
+        },
+        {
+          "value": "list",
+          "label": {
+            "en": "Parameter list",
+            "zh": "参数列表"
+          }
+        }
+      ]
+    },
+    {
+      "key": "alwaysOnTop",
+      "type": "bool",
+      "label": {
+        "en": "Always on Top",
+        "zh": "总在顶端"
+      },
+      "hint": {
+        "en": "The window stays above Cubase's windows, without floating over other applications. Also in the Insert Rack Settings menu (gear button in the toolbar).",
+        "zh": "窗口保持在Cubase窗口之上，但不会浮在其他应用程序上方。也在工具栏齿轮按钮的设置菜单里。"
       },
       "default": true
     }

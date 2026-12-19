@@ -1,6 +1,14 @@
-English | [简体中文](CHANGELOG.zh-CN.md)
+English | [简体中文](CHANGELOG.zh-CN.md) | [繁體中文](CHANGELOG.zh-TW.md) | [日本語](CHANGELOG.ja.md)
 
 # Changelog
+
+## 1.2.0 - 2026-12-19
+
+### Changed
+- Require Cubays 1.2.0 or later
+
+### Added
+- Show the settings of the Insert Rack Settings menu (the gear button in the toolbar) on Settings > Mods too: Re-embed after switching tracks, Re-embed after switching Lower Zone tabs, Reopen Cubase window after closing embed, Default view and Always on Top; they keep your choices, a change on either place shows in the other and takes effect in an open rack at once, and each one's tooltip on the page says it is also in the menu
 
 ## 1.0.1 - 2026-12-18
 
