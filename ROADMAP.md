@@ -17,4 +17,5 @@ For what is already shipped, see [CHANGELOG](CHANGELOG.md).
 
 ## Later / ideas
 
+- **Plug-in windows as tabs**: gather open plug-in windows, from any track, in one window and switch between them with tabs.
 - **Multi-row layout & undo re-embed**: optional wrapped multi-row card layout in the Insert Rack window, and a setting to re-embed plug-in GUIs after Undo.

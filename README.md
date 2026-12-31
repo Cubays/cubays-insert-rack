@@ -24,6 +24,8 @@ drops the plug-in chooser first, then the editor button, bypass and power; the c
 puts the card body back between the header and the GUI. A card keeps its fold state when you switch tracks, until the project changes (closing or switching the project clears it). **Settings > Mods > Insert Rack >
 Cards start folded** sets the state of the cards you have not folded or unfolded yourself (default: folded). The settings of the Insert Rack Settings menu (the gear button in the toolbar) are on that page too: Re-embed after switching tracks, Re-embed after switching Lower Zone tabs, Reopen Cubase window after closing embed, Default view and Always on Top. Page and menu are the same settings: a change in either shows in the other and takes effect in an open rack at once.
 
+An embedded plug-in GUI closes when the Lower Zone (in the window, the selected row) moves to another track, and when you leave the Inserts tab of the Lower Zone. With **Re-embed after switching tracks** / **Re-embed after switching Lower Zone tabs** (on by default) it is embedded again when you come back; off, it stays closed. With **Reopen Cubase window after closing embed** (on), closing an embedded GUI opens the plug-in's Cubase window again if that window was open when you embedded it. Each card has a QC / List switch; **Default view** sets what a card shows until you use it. **Always on Top** keeps the Insert Rack window above Cubase's windows, not above other applications.
+
 Click a card's name (on a folded strip too) to select it; Ctrl+click adds or removes a card, Shift+click selects the cards from the last clicked one. Selected cards are drawn selected. Pressing power, bypass or the chevron of a card in a selection of two or more applies the new state to all of them. The selection stays while you use buttons on the cards; a click anywhere else in the rack, or a track change, clears it.
 
 **Rows.** In the Insert Rack window (see below) the cards can sit in several rows, one track per row; the Lower Zone shows only the row that follows Cubase's track selection, without a header or an add button. Each row has a header on the left (the track's name and colour, the row number, and a
@@ -72,10 +74,17 @@ Settings (`%APPDATA%\Cubays\settings\insert-rack.json`):
 { "cardWidth": 250 }
 ```
 
-Read-only parameters (meters, gain-reduction readouts) are listed but cannot be edited.
+## Limits
 
-Limits: VST3 inserts on audio-type channels (audio, instrument, group, FX).
-MIDI tracks are not shown. Plugins without a VST3 edit controller get a card with no parameter list.
+- VST3 inserts on audio-type channels (audio, instrument, group, FX). MIDI tracks are not shown.
+- Plugins without a VST3 edit controller get a card with no parameter list.
+- Read-only parameters (meters, gain-reduction readouts) are listed but cannot be edited.
+- A VST2 plug-in's GUI cannot be embedded: Ctrl+click on its editor button does nothing. A plain click opens its
+  window.
+- In the Insert Rack window, while an embedded plug-in GUI has the keyboard focus, Space, Ctrl+Z and key commands
+  may stay with the plug-in instead of reaching Cubase. Click in the rack outside the GUI first.
+
+If one of these gets in your way, [open an issue](https://github.com/Cubays/cubays-insert-rack/issues). Fixes are welcome as a pull request; the [contribution guide](https://github.com/Cubays/cubays/blob/main/CONTRIBUTING.md) says what to send.
 
 ## Building
 
@@ -90,6 +99,6 @@ cmake -S . -B build -G "NMake Makefiles" -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build
 ```
 
-The staged mod folder (`mod.json`, `insert-rack.dll`, `CHANGELOG.md`, `CHANGELOG.zh-CN.md`) and `insert-rack-1.2.0.zip` come out in `dist\`. To install, copy
+The staged mod folder (`mod.json`, `insert-rack.dll`, `CHANGELOG.md`, `CHANGELOG.zh-CN.md`) and `insert-rack-1.2.1.zip` come out in `dist\`. To install, copy
 `dist\insert-rack` to `%APPDATA%\Cubays\mods\insert-rack`, or use Cubays' "Install .zip". The mod is built against the Cubays mod
 SDK in `sdk/` (MIT); `sdk/CUBAYS_VERSION` names the Cubays version that copy came from. The guide for mod authors is `sdk/docs/MODS.md` (task index: `sdk/docs/API-INDEX.md`).

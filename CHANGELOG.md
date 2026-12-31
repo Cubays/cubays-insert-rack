@@ -2,6 +2,11 @@ English | [简体中文](CHANGELOG.zh-CN.md) | [繁體中文](CHANGELOG.zh-TW.md
 
 # Changelog
 
+## 1.2.1 - 2026-12-23
+
+### Changed
+- Shorten the descriptions of the settings; the details are in the README
+
 ## 1.2.0 - 2026-12-19
 
 ### Changed

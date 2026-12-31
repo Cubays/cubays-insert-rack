@@ -51,7 +51,7 @@
 namespace {
 
 const CuHost* H = nullptr;
-constexpr const char* kVersion = "1.2.0";   // mod.json "version"
+constexpr const char* kVersion = "1.2.1-pre.1";   // mod.json "version"
 
 // ---- layout constants (DIPs), from modulators.xml (one skin unit = 25 px) -------
 // Measured against Cubase 16.0.5's Modulators zone at 100 % scale. The canvas origin is the
@@ -1637,8 +1637,8 @@ std::vector<int> settingsMenuIds()
 std::string settingsItemLabel(int id)
 {
     switch (id) {
-    case SM_REEMBED_TRACK: return T("Re-embed after switching tracks", "切换轨道后回来时重新嵌入");
-    case SM_REEMBED_TAB:   return T("Re-embed after switching Lower Zone tabs", "切换下区标签后回来时重新嵌入");
+    case SM_REEMBED_TRACK: return T("Re-embed after switching tracks", "切换轨道后重新嵌入");
+    case SM_REEMBED_TAB:   return T("Re-embed after switching Lower Zone tabs", "切换下区标签后重新嵌入");
     case SM_REOPEN_WIN:    return T("Reopen Cubase window after closing embed", "关闭嵌入后恢复 Cubase 窗口");
     case SM_DEFAULT_QC:    return T("Default view: Quick Controls", "默认显示：快速控制");
     case SM_DEFAULT_LIST:  return T("Default view: Parameter list", "默认显示：参数列表");
@@ -5851,7 +5851,7 @@ void paint(void*, CuCanvas c)
     for (const Band& b : L.bands) {
         const Row& row = M.rows[b.row];
         if (row.nItems > 0) continue;
-        const char* msg = !row.track ? T("Select an audio or instrument track to see its inserts.", "选择一条音频或乐器轨道来查看它的插入效果。")
+        const char* msg = !row.track ? T("Select an audio or instrument track.", "选择一条音频或乐器轨道。")
                         : !row.enabled ? T("Track disabled", "轨道已停用")
                                        : T("This track has no insert effects.", "这条轨道没有插入效果。");
         H->drawText(c, { inset + 16, b.y, std::max(0.f, right - inset - 32), b.h }, msg, CU_FONT_LABEL, col(CU_COL_TEXT_DIM), CU_ALIGN_CENTER);
@@ -6846,7 +6846,7 @@ void updateHover(View& v, CuPoint pos)
         const Row& hr = M.rows[hdr];
         if (hdrMod) {
             tipText = hr.modBelow ? T("Show the track's modulators beside the inserts", "把轨道的调制器显示在插入效果旁边")
-                                  : T("Show the track's modulators in a row below the inserts", "把轨道的调制器显示在插入效果下面一行");
+                                  : T("Show the track's modulators below the inserts", "把轨道的调制器显示在插入效果下面");
             Layout L = buildLayout(v);
             for (const Band& b : L.bands) if (b.row == hdr) tipAnchor = headerModRect(headerRect(b));
         } else if (hdrQc) {
@@ -6860,8 +6860,8 @@ void updateHover(View& v, CuPoint pos)
         } else {
             std::string head = hr.track ? hr.trackName : std::string(T("No track", "无轨道"));
             head += "\n";
-            head += hr.id == M.followId ? T("Follows the selected track in Cubase", "跟随 Cubase 里选中的轨道")
-                                        : T("Click: follow the selected track in Cubase here", "点击：让 Cubase 里选中的轨道跟到这一行");
+            head += hr.id == M.followId ? T("Follows the selected track", "跟随选中的轨道")
+                                        : T("Click: follow the selected track", "点击：跟随选中的轨道");
             tipText = head;
             Layout L = buildLayout(v);
             for (const Band& b : L.bands) if (b.row == hdr) tipAnchor = headerRect(b);
